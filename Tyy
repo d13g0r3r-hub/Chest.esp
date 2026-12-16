@@ -1,5 +1,5 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x diagnostic panel v4 (full hook + fallback)
+-- vr0x diagnostic panel v5
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -84,7 +84,7 @@ screenGui.DisplayOrder = 100
 screenGui.Parent = playerGui
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(360, 540)
+panel.Size = UDim2.fromOffset(360, 560)
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Position = UDim2.fromScale(0.5, 0.5)
 panel.BackgroundColor3 = DARK
@@ -115,7 +115,7 @@ connect(RunService.RenderStepped, function()
 end)
 
 local logFrame = Instance.new("ScrollingFrame")
-logFrame.Size = UDim2.fromOffset(340, 360)
+logFrame.Size = UDim2.fromOffset(340, 350)
 logFrame.Position = UDim2.fromOffset(10, 55)
 logFrame.BackgroundColor3 = Color3.fromRGB(10, 15, 35)
 logFrame.BorderSizePixel = 0
@@ -128,7 +128,7 @@ addCorner(logFrame, 10)
 addStroke(logFrame, Color3.fromRGB(60, 90, 160), 1, 0.5)
 
 local logLabel = Instance.new("TextLabel")
-logLabel.Size = UDim2.fromOffset(320, 340)
+logLabel.Size = UDim2.fromOffset(320, 330)
 logLabel.Position = UDim2.fromOffset(10, 8)
 logLabel.BackgroundTransparency = 1
 logLabel.Font = Enum.Font.Code
@@ -145,9 +145,9 @@ local function refreshLog()
     local text = table.concat(logs, "\n")
     logLabel.Text = text
     local bounds = TextService:GetTextSize(text, 11, Enum.Font.Code, Vector2.new(320, 100000))
-    local h = math.max(340, bounds.Y + 8)
+    local h = math.max(330, bounds.Y + 8)
     logLabel.Size = UDim2.fromOffset(320, h)
-    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(360, h + 16))
+    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(350, h + 16))
     task.defer(function()
         if destroyed then return end
         local maxScroll = math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)
@@ -174,18 +174,20 @@ local function makeButton(name, text, x, y, w, h, color)
     b.BackgroundColor3 = color
     b.TextColor3 = WHITE
     b.Font = Enum.Font.GothamBold
-    b.TextSize = 14
+    b.TextSize = 13
     b.BorderSizePixel = 0
     b.Parent = panel
     addCorner(b, 8)
     return b
 end
 
-local clearBtn = makeButton("ClearBtn", "Очистить", 10, 428, 110, 32, Color3.fromRGB(120, 60, 60))
-local copyBtn = makeButton("CopyBtn", "Копировать", 130, 428, 110, 32, Color3.fromRGB(40, 140, 120))
-local testBtn = makeButton("TestBtn", "Тест Data", 250, 428, 100, 32, Color3.fromRGB(60, 100, 160))
-local dumpBtn = makeButton("DumpBtn", "Дамп", 10, 466, 110, 32, Color3.fromRGB(60, 100, 160))
-local probeBtn = makeButton("ProbeBtn", "Все события", 130, 466, 220, 32, Color3.fromRGB(60, 100, 160))
+-- Кнопки: 3 в ряд, 2 ряда
+local clearBtn = makeButton("ClearBtn", "Очистить", 10, 415, 108, 36, Color3.fromRGB(120, 60, 60))
+local copyBtn  = makeButton("CopyBtn",  "Копировать", 126, 415, 108, 36, Color3.fromRGB(40, 140, 120))
+local probeBtn = makeButton("ProbeBtn", "Все события", 242, 415, 108, 36, Color3.fromRGB(60, 100, 160))
+
+local testBtn  = makeButton("TestBtn",  "Тест Data", 10, 460, 160, 36, Color3.fromRGB(60, 100, 160))
+local dumpBtn  = makeButton("DumpBtn",  "Дамп", 180, 460, 170, 36, Color3.fromRGB(60, 100, 160))
 
 clearBtn.Activated:Connect(function()
     table.clear(logs)
@@ -308,7 +310,7 @@ end
 
 installHook()
 
--- Перехват событий через getconnections (если доступно)
+-- Перехват OnClientEvent через getconnections
 local function installConnectionHook()
     if not getconnections then return end
     for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
@@ -334,11 +336,11 @@ end
 installConnectionHook()
 
 -- ============================================================
--- Кнопки
+-- Авто-диагностика при запуске
 -- ============================================================
 
-testBtn.Activated:Connect(function()
-    log("INFO", "Тест DataRemote/MetadataRemote")
+local function runAutoDiag()
+    log("DIAG", "Авто-диагностика...")
     for _, name in ipairs({"DataRemote", "MetadataRemote"}) do
         local obj = ReplicatedStorage:FindFirstChild(name, true)
         if obj and obj:IsA("RemoteEvent") then
@@ -353,7 +355,16 @@ testBtn.Activated:Connect(function()
             log("WARN", name .. " не найден")
         end
     end
-end)
+    log("DIAG", "Готово")
+end
+
+task.delay(1, runAutoDiag)
+
+-- ============================================================
+-- Кнопки
+-- ============================================================
+
+testBtn.Activated:Connect(runAutoDiag)
 
 dumpBtn.Activated:Connect(function()
     if not lastCall then
@@ -393,6 +404,6 @@ screenGui.Destroying:Connect(function()
     table.clear(connections)
 end)
 
-log("INIT", "v4 diagnostic loaded")
+log("INIT", "v5 diagnostic loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
-log("INFO", "1) Сделай действие в игре (продажа) 2) Смотри FIRE/INVOKE 3) Копировать лог")
+log("INFO", "Продай юнита и смотри FIRE/INVOKE")

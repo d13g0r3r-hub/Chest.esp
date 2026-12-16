@@ -1,5 +1,5 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x Delta build (final)
+-- vr0x Delta final (safe hook)
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -7,7 +7,6 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TextService = game:GetService("TextService")
-local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -60,39 +59,39 @@ local function tween(object, duration, properties)
     return animation
 end
 
--- Исправленный dumpArgs (обходит баг __namecall)
 local function dumpArgs(args)
-    local out = {}
-    for i = 1, #args do
-        local v = args[i]
+    local function serialize(v, depth)
+        depth = depth or 0
+        if depth > 2 then return "..." end
         local t = type(v)
         if t == "table" then
-            local ok, res = pcall(function()
-                return HttpService.JSONEncode(HttpService, v)
-            end)
-            if ok and res then
-                out[i] = res
-            else
-                out[i] = "{table}"
-            end
-        elseif t == "userdata" or t == "Instance" then
-            local ok, res = pcall(function()
-                if v:IsA("Instance") then
-                    return v:GetFullName()
+            local parts = {}
+            local count = 0
+            for k, val in pairs(v) do
+                count += 1
+                if count > 12 then
+                    parts[#parts + 1] = "..."
+                    break
                 end
-                return tostring(v)
-            end)
-            out[i] = ok and res or tostring(v)
+                parts[#parts + 1] = tostring(k) .. "=" .. serialize(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        elseif t == "Instance" then
+            local ok, name = pcall(function() return v:GetFullName() end)
+            return ok and name or "Instance"
+        elseif t == "string" then
+            if #v > 60 then return string.format("%q...", string.sub(v, 1, 60)) end
+            return string.format("%q", v)
         else
-            out[i] = tostring(v)
+            return tostring(v)
         end
+    end
+    local out = {}
+    for i = 1, #args do
+        out[i] = serialize(args[i])
     end
     return table.concat(out, ", ")
 end
-
--- ============================================================
--- GUI
--- ============================================================
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "Vr0xPanel"
@@ -350,10 +349,6 @@ local function log(level, message)
     print(line)
 end
 
--- ============================================================
--- Перетаскивание
--- ============================================================
-
 local dragging = false
 local dragStart
 local startPosition
@@ -396,10 +391,6 @@ connect(UserInputService.WindowFocusReleased, function()
     dragging = false
     activeInput = nil
 end)
-
--- ============================================================
--- Поиск и вызов
--- ============================================================
 
 local function findAnyEvent(substrList)
     local lower = {}
@@ -452,10 +443,6 @@ local function getLastUnit()
     return nil
 end
 
--- ============================================================
--- Hook
--- ============================================================
-
 local function installHook()
     if hooked then return end
     if not hookmetamethod or not getgenv or not newcclosure then
@@ -468,17 +455,12 @@ local function installHook()
             local m = getnamecallmethod()
             if m == "FireServer" or m == "InvokeServer" then
                 local args = {...}
-                local argsStr = ""
-                local okDump, dumped = pcall(dumpArgs, args)
-                if okDump then argsStr = dumped else argsStr = "{dump error}" end
-                log(m == "FireServer" and "FIRE" or "INVOKE",
-                    self:GetFullName() .. "(" .. argsStr .. ")")
+                task.spawn(function()
+                    local okD, dumped = pcall(dumpArgs, args)
+                    local s = okD and dumped or "?"
+                    log(m, self:GetFullName() .. "(" .. s .. ")")
+                end)
                 lastCall = { self = self, args = args, method = m }
-                if m == "InvokeServer" then
-                    local res = oldFn(self, ...)
-                    log("RESULT", tostring(res))
-                    return res
-                end
             end
             return oldFn(self, ...)
         end))
@@ -490,10 +472,6 @@ local function installHook()
 end
 
 installHook()
-
--- ============================================================
--- Кнопки
--- ============================================================
 
 scanButton.Activated:Connect(function()
     if scanning then log("INFO", "Уже идёт"); return end
@@ -600,6 +578,6 @@ screenGui.Destroying:Connect(function()
     table.clear(connections)
 end)
 
-log("INIT", "vr0x Delta build loaded")
+log("INIT", "vr0x Delta final loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
 setStatus("Готов к работе", GREEN)

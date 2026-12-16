@@ -1,5 +1,5 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x Delta build
+-- vr0x Delta build (fixed)
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -60,20 +60,28 @@ local function tween(object, duration, properties)
     return animation
 end
 
-local function safeEncode(v)
-    local ok, res = pcall(function()
-        return HttpService:JSONEncode(v)
-    end)
-    if ok then return res end
-    return tostring(v)
-end
-
 local function dumpArgs(args)
     local out = {}
     for i = 1, #args do
         local v = args[i]
-        if type(v) == "table" or type(v) == "userdata" then
-            out[i] = safeEncode(v)
+        local t = type(v)
+        if t == "table" then
+            local ok, res = pcall(function()
+                return HttpService:JSONEncode(v)
+            end)
+            if ok and res then
+                out[i] = res
+            else
+                out[i] = "{table}"
+            end
+        elseif t == "userdata" or t == "Instance" then
+            local ok, res = pcall(function()
+                if v:IsA("Instance") then
+                    return v:GetFullName()
+                end
+                return tostring(v)
+            end)
+            out[i] = ok and res or tostring(v)
         else
             out[i] = tostring(v)
         end
@@ -444,7 +452,7 @@ local function getLastUnit()
 end
 
 -- ============================================================
--- Hook (Delta поддерживает hookmetamethod)
+-- Hook
 -- ============================================================
 
 local function installHook()
@@ -459,8 +467,11 @@ local function installHook()
             local m = getnamecallmethod()
             if m == "FireServer" or m == "InvokeServer" then
                 local args = {...}
+                local argsStr = ""
+                local okDump, dumped = pcall(dumpArgs, args)
+                if okDump then argsStr = dumped else argsStr = "{dump error}" end
                 log(m == "FireServer" and "FIRE" or "INVOKE",
-                    self:GetFullName() .. "(" .. dumpArgs(args) .. ")")
+                    self:GetFullName() .. "(" .. argsStr .. ")")
                 lastCall = { self = self, args = args, method = m }
                 if m == "InvokeServer" then
                     local res = oldFn(self, ...)
@@ -529,7 +540,7 @@ dumpButton.Activated:Connect(function()
     if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
     log("DUMP", lastCall.method .. " " .. lastCall.self:GetFullName())
     for i, v in ipairs(lastCall.args) do
-        log("DUMP", i .. ": " .. safeEncode(v))
+        log("DUMP", i .. ": " .. dumpArgs({v}))
     end
 end)
 
@@ -550,7 +561,7 @@ copyButton.Activated:Connect(function()
         setStatus("Скопировано", GREEN)
     else
         setStatus("Буфер недоступен", YELLOW)
-        log("INFO", "Буфер недоступен. Выдели текст вручную из лога")
+        log("INFO", "Буфер недоступен")
     end
 end)
 
@@ -581,10 +592,6 @@ unitsButton.Activated:Connect(function()
         task.wait(0.3)
     end
 end)
-
--- ============================================================
--- Очистка
--- ============================================================
 
 screenGui.Destroying:Connect(function()
     destroyed = true

@@ -1,12 +1,12 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x | Full Network Diagnostics + Replay
+-- vr0x | Hex Dumper + Replay
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TextService = game:GetService("TextService")
+local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -22,96 +22,116 @@ local YELLOW = Color3.fromRGB(255, 195, 100)
 local RED = Color3.fromRGB(255, 100, 100)
 
 local PANEL_WIDTH = 340
-local PANEL_HEIGHT = 540
+local PANEL_HEIGHT = 500
 local MAX_LOGS = 200
 local MAX_PACKETS = 30
 
 local logs = {}
 local connections = {}
-local scanning = false
 local destroyed = false
-local lastCall = nil
-local refreshPending = false
 local hooked = false
 local hookQueue = {}
 local capturedPackets = {}
+local lastCall = nil
+local refreshPending = false
 
 local function connect(signal, callback)
-    local connection = signal:Connect(callback)
-    table.insert(connections, connection)
-    return connection
+    local c = signal:Connect(callback)
+    table.insert(connections, c)
+    return c
 end
 
-local function create(className, parent, properties)
-    local object = Instance.new(className)
-    for property, value in pairs(properties) do
-        object[property] = value
-    end
-    object.Parent = parent
-    return object
+local function create(className, parent, props)
+    local o = Instance.new(className)
+    for k, v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
 end
 
-local function addCorner(parent, radius)
-    return create("UICorner", parent, { CornerRadius = UDim.new(0, radius) })
+local function addCorner(p, r)
+    return create("UICorner", p, { CornerRadius = UDim.new(0, r) })
 end
 
-local function addStroke(parent, color, thickness, transparency)
-    return create("UIStroke", parent, {
+local function addStroke(p, color, th, tr)
+    return create("UIStroke", p, {
         ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        Color = color,
-        Thickness = thickness,
-        Transparency = transparency
+        Color = color, Thickness = th, Transparency = tr
     })
 end
 
-local function tween(object, duration, properties)
-    local info = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-    local animation = TweenService:Create(object, info, properties)
-    animation:Play()
-    return animation
+local function tween(obj, dur, props)
+    local a = TweenService:Create(obj, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
+    a:Play()
+    return a
 end
 
+-- ============================================================
+-- Сериализация аргументов
+-- ============================================================
+
 local function dumpArgs(args)
-    local seen = {}
-    local budget = 80
-    local function serialize(value, depth)
-        if depth > 3 or budget <= 0 then return "..." end
+    local seen, budget = {}, 80
+    local function ser(v, d)
+        if d > 3 or budget <= 0 then return "..." end
         budget -= 1
-        local valueType = typeof(value)
-        if valueType == "table" then
-            if seen[value] then return "<cycle>" end
-            seen[value] = true
-            local parts = {}
-            local count = 0
-            for key, item in next, value do
-                count += 1
-                if count > 15 or budget <= 0 then
-                    table.insert(parts, "...")
-                    break
-                end
-                table.insert(parts, serialize(key, depth + 1) .. "=" .. serialize(item, depth + 1))
+        local t = typeof(v)
+        if t == "table" then
+            if seen[v] then return "<cycle>" end
+            seen[v] = true
+            local parts, cnt = {}, 0
+            for k, val in next, v do
+                cnt += 1
+                if cnt > 12 or budget <= 0 then table.insert(parts, "...") break end
+                table.insert(parts, ser(k, d + 1) .. "=" .. ser(val, d + 1))
             end
-            seen[value] = nil
+            seen[v] = nil
             return "{" .. table.concat(parts, ", ") .. "}"
-        elseif valueType == "Instance" then
-            local ok, name = pcall(function() return value:GetFullName() end)
-            return ok and name or "<Instance>"
-        elseif valueType == "string" then
-            if #value > 80 then return string.format("%q...", string.sub(value, 1, 80)) end
-            return string.format("%q", value)
-        elseif valueType == "number" or valueType == "boolean" or valueType == "nil" then
-            return tostring(value)
+        elseif t == "Instance" then
+            local ok, n = pcall(function() return v:GetFullName() end)
+            return ok and n or "<Instance>"
+        elseif t == "string" then
+            if #v > 60 then return string.format("%q...", string.sub(v, 1, 60)) end
+            return string.format("%q", v)
+        else
+            return tostring(v)
         end
-        return "<" .. valueType .. ">"
     end
-    local result = {}
-    local count = rawget(args, "n") or #args
-    for i = 1, math.min(count, 32) do
-        local ok, text = pcall(serialize, rawget(args, i), 0)
-        result[i] = ok and text or "<error>"
+    local res = {}
+    local n = rawget(args, "n") or #args
+    for i = 1, math.min(n, 32) do
+        local ok, s = pcall(ser, rawget(args, i), 0)
+        res[i] = ok and s or "<err>"
     end
-    if count > 32 then table.insert(result, "...") end
-    return table.concat(result, ", ")
+    return table.concat(res, ", ")
+end
+
+-- Hex-дамп строки
+local function hexDump(s)
+    local out = {}
+    local len = #s
+    for i = 1, math.min(len, 128) do
+        out[i] = string.format("%02X", string.byte(s, i))
+    end
+    local hex = table.concat(out, " ")
+    local ascii = {}
+    for i = 1, math.min(len, 128) do
+        local b = string.byte(s, i)
+        ascii[i] = (b >= 32 and b <= 126) and string.char(b) or "."
+    end
+    return hex, table.concat(ascii)
+end
+
+-- Попытка вытащить числа из байтов (LE и BE)
+local function numbersFromBytes(s)
+    local res = {}
+    local len = #s
+    for i = 1, len - 1, 2 do
+        local lo, hi = string.byte(s, i), string.byte(s, i + 1)
+        if lo and hi then
+            table.insert(res, lo + hi * 256)
+        end
+    end
+    return res
 end
 
 -- ============================================================
@@ -119,12 +139,8 @@ end
 -- ============================================================
 
 local screenGui = create("ScreenGui", playerGui, {
-    Name = "Vr0xPanel",
-    ResetOnSpawn = false,
-    IgnoreGuiInset = true,
-    DisplayOrder = 100,
-    Enabled = true,
-    ZIndexBehavior = Enum.ZIndexBehavior.Global
+    Name = "Vr0xPanel", ResetOnSpawn = false, IgnoreGuiInset = true,
+    DisplayOrder = 100, Enabled = true, ZIndexBehavior = Enum.ZIndexBehavior.Global
 })
 
 local panel = create("Frame", screenGui, {
@@ -132,12 +148,8 @@ local panel = create("Frame", screenGui, {
     Size = UDim2.fromOffset(PANEL_WIDTH, PANEL_HEIGHT),
     AnchorPoint = Vector2.new(0.5, 0.5),
     Position = UDim2.fromScale(0.5, 0.5),
-    BackgroundColor3 = DARK,
-    BorderSizePixel = 0,
-    Active = true,
-    Visible = true,
-    ClipsDescendants = false,
-    ZIndex = 2
+    BackgroundColor3 = DARK, BorderSizePixel = 0,
+    Active = true, Visible = true, ClipsDescendants = false, ZIndex = 2
 })
 addCorner(panel, 16)
 local panelStroke = addStroke(panel, NEON, 1.5, 0.4)
@@ -146,57 +158,23 @@ local uiScale = create("UIScale", panel, { Name = "AdaptiveScale", Scale = 1 })
 
 local function updateScale()
     if destroyed then return end
-    local size = screenGui.AbsoluteSize
-    if size.X <= 0 or size.Y <= 0 then return end
-    uiScale.Scale = math.max(0.1, math.min(1, (size.X - 20) / PANEL_WIDTH, (size.Y - 20) / PANEL_HEIGHT))
+    local s = screenGui.AbsoluteSize
+    if s.X <= 0 or s.Y <= 0 then return end
+    uiScale.Scale = math.max(0.1, math.min(1, (s.X - 20) / PANEL_WIDTH, (s.Y - 20) / PANEL_HEIGHT))
 end
 connect(screenGui:GetPropertyChangedSignal("AbsoluteSize"), updateScale)
 updateScale()
 
-local shadow = create("Frame", panel, {
-    Name = "Shadow",
-    Size = UDim2.new(1, 14, 1, 14),
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.new(0.5, 0, 0.5, 6),
-    BackgroundColor3 = Color3.fromRGB(0, 5, 20),
-    BackgroundTransparency = 0.6,
-    BorderSizePixel = 0,
-    ZIndex = 1
-})
-addCorner(shadow, 22)
-
-local glow = create("Frame", panel, {
-    Name = "Glow",
-    Size = UDim2.new(1, 5, 1, 5),
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.fromScale(0.5, 0.5),
-    BackgroundColor3 = NEON,
-    BackgroundTransparency = 0.9,
-    BorderSizePixel = 0,
-    ZIndex = 1
-})
-addCorner(glow, 18)
-addStroke(glow, NEON, 2, 0.85)
-
 local title = create("TextLabel", panel, {
-    Name = "Title",
-    Size = UDim2.fromOffset(340, 50),
-    Position = UDim2.fromOffset(0, 0),
-    BackgroundTransparency = 1,
-    Text = "by vr0x",
-    Font = Enum.Font.GothamBlack,
-    TextSize = 28,
-    TextColor3 = WHITE,
-    TextStrokeColor3 = NEON,
-    TextStrokeTransparency = 0.7,
-    TextXAlignment = Enum.TextXAlignment.Center,
-    TextYAlignment = Enum.TextYAlignment.Center,
-    Active = true,
-    ZIndex = 4
+    Size = UDim2.fromOffset(PANEL_WIDTH, 46), Position = UDim2.fromOffset(0, 0),
+    BackgroundTransparency = 1, Text = "by vr0x",
+    Font = Enum.Font.GothamBlack, TextSize = 26,
+    TextColor3 = WHITE, TextStrokeColor3 = NEON, TextStrokeTransparency = 0.7,
+    TextXAlignment = Enum.TextXAlignment.Center, TextYAlignment = Enum.TextYAlignment.Center,
+    Active = true, ZIndex = 4
 })
 
 local titleGradient = create("UIGradient", title, {
-    Name = "RainbowGlow",
     Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, Color3.fromRGB(190, 200, 255)),
         ColorSequenceKeypoint.new(0.5, WHITE),
@@ -215,136 +193,104 @@ connect(RunService.RenderStepped, function()
 end)
 
 local divider = create("Frame", panel, {
-    Name = "Divider",
-    Size = UDim2.fromOffset(300, 1),
-    Position = UDim2.fromOffset(20, 50),
-    BackgroundColor3 = NEON,
-    BackgroundTransparency = 0.5,
-    BorderSizePixel = 0,
-    ZIndex = 3
+    Size = UDim2.fromOffset(300, 1), Position = UDim2.fromOffset(20, 46),
+    BackgroundColor3 = NEON, BackgroundTransparency = 0.5,
+    BorderSizePixel = 0, ZIndex = 3
 })
 addCorner(divider, 1)
 
-local function createButton(name, text, x, y, width, height, color, radius, textSize, parent, zIndex)
-    local button = create("TextButton", parent or panel, {
-        Name = name,
-        Size = UDim2.fromOffset(width, height),
+local function createButton(name, text, x, y, w, h, color, radius, textSize)
+    local b = create("TextButton", panel, {
+        Name = name, Size = UDim2.fromOffset(w, h),
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromOffset(x + width / 2, y + height / 2),
-        BackgroundColor3 = color,
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-        Active = true,
-        Selectable = true,
-        Visible = true,
-        Text = text,
-        Font = Enum.Font.GothamBold,
-        TextSize = textSize,
-        TextColor3 = WHITE,
-        ZIndex = zIndex or 5
+        Position = UDim2.fromOffset(x + w / 2, y + h / 2),
+        BackgroundColor3 = color, BorderSizePixel = 0, AutoButtonColor = false,
+        Active = true, Selectable = true, Visible = true,
+        Text = text, Font = Enum.Font.GothamBold, TextSize = textSize,
+        TextColor3 = WHITE, ZIndex = 5
     })
-    addCorner(button, radius)
-    local stroke = addStroke(button, color:Lerp(WHITE, 0.4), 1, 0.35)
-    create("UIGradient", button, {
+    addCorner(b, radius)
+    local st = addStroke(b, color:Lerp(WHITE, 0.4), 1, 0.35)
+    create("UIGradient", b, {
         Color = ColorSequence.new({
             ColorSequenceKeypoint.new(0, WHITE),
             ColorSequenceKeypoint.new(1, Color3.fromRGB(220, 230, 250))
         }),
         Rotation = 90
     })
-    local buttonScale = create("UIScale", button, { Scale = 1 })
-    connect(button.MouseEnter, function()
-        tween(button, 0.15, { BackgroundColor3 = color:Lerp(WHITE, 0.15) })
-        tween(stroke, 0.15, { Transparency = 0.05 })
+    local sc = create("UIScale", b, { Scale = 1 })
+    connect(b.MouseEnter, function()
+        tween(b, 0.15, { BackgroundColor3 = color:Lerp(WHITE, 0.15) })
+        tween(st, 0.15, { Transparency = 0.05 })
     end)
-    connect(button.MouseLeave, function()
-        tween(button, 0.15, { BackgroundColor3 = color })
-        tween(stroke, 0.15, { Transparency = 0.35 })
+    connect(b.MouseLeave, function()
+        tween(b, 0.15, { BackgroundColor3 = color })
+        tween(st, 0.15, { Transparency = 0.35 })
     end)
-    local pressId = 0
-    connect(button.Activated, function()
-        pressId += 1
-        local currentId = pressId
-        tween(buttonScale, 0.08, { Scale = 0.95 })
+    local pid = 0
+    connect(b.Activated, function()
+        pid += 1
+        local cur = pid
+        tween(sc, 0.08, { Scale = 0.95 })
         task.delay(0.08, function()
-            if destroyed or currentId ~= pressId then return end
-            tween(buttonScale, 0.08, { Scale = 1 })
+            if destroyed or cur ~= pid then return end
+            tween(sc, 0.08, { Scale = 1 })
         end)
     end)
-    return button
+    return b
 end
 
-local gemsButton = createButton("GemsButton", "Гемы", 20, 62, 145, 46, Color3.fromRGB(30, 180, 95), 12, 16)
-local unitsButton = createButton("UnitsButton", "Юниты", 175, 62, 145, 46, Color3.fromRGB(45, 115, 235), 12, 16)
-local scanButton = createButton("ScanButton", "Сканировать", 20, 116, 145, 34, Color3.fromRGB(80, 80, 140), 10, 13)
-local testButton = createButton("TestButton", "Тест Data", 175, 116, 145, 34, Color3.fromRGB(60, 100, 160), 10, 13)
-local replayBtn = createButton("ReplayBtn", "Повторить", 20, 156, 145, 34, Color3.fromRGB(40, 140, 120), 8, 13)
-local replay3Btn = createButton("Replay3Btn", "Повторить 3x", 175, 156, 145, 34, Color3.fromRGB(40, 140, 120), 8, 13)
-local listBtn = createButton("ListBtn", "Список пакетов", 20, 196, 145, 34, Color3.fromRGB(60, 100, 160), 8, 13)
-local dumpButton = createButton("DumpButton", "Дамп", 175, 196, 145, 34, Color3.fromRGB(60, 100, 160), 8, 13)
-local copyButton = createButton("CopyButton", "Копировать лог", 20, 236, 145, 34, Color3.fromRGB(40, 140, 120), 8, 13)
-local clearButton = createButton("ClearButton", "Очистить", 175, 236, 145, 34, Color3.fromRGB(120, 60, 60), 8, 13)
+-- Кнопки: 4 ряда по 2 (влезают на 500px)
+local scanBtn = createButton("ScanBtn", "Сканировать", 15, 58, 150, 38, Color3.fromRGB(80, 80, 140), 10, 13)
+local testBtn = createButton("TestBtn", "Тест Data", 175, 58, 150, 38, Color3.fromRGB(60, 100, 160), 10, 13)
+local replayBtn = createButton("ReplayBtn", "Повторить", 15, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
+local replay3Btn = createButton("Replay3Btn", "Повторить 3x", 175, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
+local hexBtn = createButton("HexBtn", "Hex-дамп", 15, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
+local listBtn = createButton("ListBtn", "Список пакетов", 175, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
+local copyBtn = createButton("CopyBtn", "Копировать", 15, 186, 150, 34, Color3.fromRGB(40, 140, 120), 8, 13)
+local clearBtn = createButton("ClearBtn", "Очистить", 175, 186, 150, 34, Color3.fromRGB(120, 60, 60), 8, 13)
 
 local statusLabel = create("TextLabel", panel, {
-    Name = "Status",
-    Size = UDim2.fromOffset(300, 16),
-    Position = UDim2.fromOffset(20, 272),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.GothamMedium,
-    TextSize = 10,
-    TextColor3 = GREEN,
-    Text = "● Готов к работе",
-    TextXAlignment = Enum.TextXAlignment.Left,
-    ZIndex = 5
+    Size = UDim2.fromOffset(300, 16), Position = UDim2.fromOffset(20, 226),
+    BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 10,
+    TextColor3 = GREEN, Text = "● Готов к работе",
+    TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5
 })
 
-local function setStatus(message, color)
+local function setStatus(msg, col)
     if destroyed then return end
-    statusLabel.Text = "● " .. tostring(message)
-    statusLabel.TextColor3 = color or WHITE
+    statusLabel.Text = "● " .. tostring(msg)
+    statusLabel.TextColor3 = col or WHITE
 end
 
 local logFrame = create("ScrollingFrame", panel, {
     Name = "LogPanel",
-    Size = UDim2.fromOffset(320, 230),
-    Position = UDim2.fromOffset(10, 292),
+    Size = UDim2.fromOffset(320, 250),
+    Position = UDim2.fromOffset(10, 244),
     BackgroundColor3 = Color3.fromRGB(10, 15, 35),
-    BorderSizePixel = 0,
-    CanvasSize = UDim2.fromOffset(0, 230),
+    BorderSizePixel = 0, CanvasSize = UDim2.fromOffset(0, 250),
     AutomaticCanvasSize = Enum.AutomaticSize.None,
     ScrollingDirection = Enum.ScrollingDirection.Y,
-    ScrollBarThickness = 4,
-    ScrollBarImageColor3 = NEON,
-    ScrollingEnabled = true,
-    ClipsDescendants = true,
-    Active = true,
-    Visible = true,
-    ZIndex = 3
+    ScrollBarThickness = 4, ScrollBarImageColor3 = NEON,
+    ScrollingEnabled = true, ClipsDescendants = true,
+    Active = true, Visible = true, ZIndex = 3
 })
 addCorner(logFrame, 10)
 addStroke(logFrame, Color3.fromRGB(60, 90, 160), 1, 0.5)
 
 local logLabel = create("TextLabel", logFrame, {
-    Name = "LogText",
-    Size = UDim2.fromOffset(296, 214),
-    Position = UDim2.fromOffset(10, 8),
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Font = Enum.Font.Code,
-    TextSize = 11,
+    Size = UDim2.fromOffset(296, 234), Position = UDim2.fromOffset(10, 8),
+    BackgroundTransparency = 1, BorderSizePixel = 0,
+    Font = Enum.Font.Code, TextSize = 10,
     TextColor3 = Color3.fromRGB(200, 220, 255),
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Top,
-    TextWrapped = true,
-    RichText = false,
-    Text = "",
-    ZIndex = 4
+    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+    TextWrapped = true, RichText = false, Text = "", ZIndex = 4
 })
 
 local function scrollToBottom()
     if destroyed then return end
-    local maxScroll = math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)
-    logFrame.CanvasPosition = Vector2.new(0, maxScroll)
+    local mx = math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)
+    logFrame.CanvasPosition = Vector2.new(0, mx)
 end
 
 local function refreshLog()
@@ -352,12 +298,12 @@ local function refreshLog()
     local text = table.concat(logs, "\n")
     logLabel.Text = text
     local ok, bounds = pcall(function()
-        return TextService:GetTextSize(text, 11, Enum.Font.Code, Vector2.new(296, 1000000))
+        return TextService:GetTextSize(text, 10, Enum.Font.Code, Vector2.new(296, 1000000))
     end)
-    local textHeight = 214
-    if ok and bounds then textHeight = math.max(214, bounds.Y + 8) end
-    logLabel.Size = UDim2.fromOffset(296, textHeight)
-    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(230, textHeight + 16))
+    local h = 234
+    if ok and bounds then h = math.max(234, bounds.Y + 8) end
+    logLabel.Size = UDim2.fromOffset(296, h)
+    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(250, h + 16))
     task.defer(scrollToBottom)
 end
 
@@ -372,8 +318,8 @@ end
 
 local function log(level, message)
     if destroyed then return end
-    local timestamp = os.date("%H:%M:%S")
-    local line = string.format("[%s] [%s] %s", timestamp, tostring(level), tostring(message))
+    local ts = os.date("%H:%M:%S")
+    local line = string.format("[%s] [%s] %s", ts, tostring(level), tostring(message))
     table.insert(logs, line)
     while #logs > MAX_LOGS do table.remove(logs, 1) end
     requestRefresh()
@@ -381,21 +327,13 @@ local function log(level, message)
 end
 
 -- Перетаскивание
-local dragging = false
-local dragStart
-local startPosition
-local activeInput
-
+local dragging, dragStart, startPos, activeInput = false, nil, nil, nil
 connect(title.InputBegan, function(input)
-    local inputType = input.UserInputType
-    if inputType ~= Enum.UserInputType.MouseButton1 and inputType ~= Enum.UserInputType.Touch then return end
+    local t = input.UserInputType
+    if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
     if dragging then return end
-    dragging = true
-    activeInput = input
-    dragStart = input.Position
-    startPosition = panel.Position
+    dragging, activeInput, dragStart, startPos = true, input, input.Position, panel.Position
 end)
-
 connect(UserInputService.InputChanged, function(input)
     if not dragging or not activeInput then return end
     if activeInput.UserInputType == Enum.UserInputType.Touch then
@@ -403,207 +341,26 @@ connect(UserInputService.InputChanged, function(input)
     elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
         return
     end
-    local delta = input.Position - dragStart
-    local screenSize = screenGui.AbsoluteSize
-    local limitX = math.max(0, (screenSize.X - PANEL_WIDTH * uiScale.Scale) / 2)
-    local limitY = math.max(0, (screenSize.Y - PANEL_HEIGHT * uiScale.Scale) / 2)
+    local d = input.Position - dragStart
+    local ss = screenGui.AbsoluteSize
+    local lx = math.max(0, (ss.X - PANEL_WIDTH * uiScale.Scale) / 2)
+    local ly = math.max(0, (ss.Y - PANEL_HEIGHT * uiScale.Scale) / 2)
     panel.Position = UDim2.new(
-        0.5,
-        math.clamp(startPosition.X.Offset + delta.X, -limitX, limitX),
-        0.5,
-        math.clamp(startPosition.Y.Offset + delta.Y, -limitY, limitY)
+        0.5, math.clamp(startPos.X.Offset + d.X, -lx, lx),
+        0.5, math.clamp(startPos.Y.Offset + d.Y, -ly, ly)
     )
 end)
-
 connect(UserInputService.InputEnded, function(input)
-    if input == activeInput then
-        dragging = false
-        activeInput = nil
-    end
+    if input == activeInput then dragging, activeInput = false, nil end
 end)
-
 connect(UserInputService.WindowFocusReleased, function()
-    dragging = false
-    activeInput = nil
-end)
-
--- Полноэкранное окно копирования
-local copyOverlay = create("Frame", screenGui, {
-    Name = "CopyOverlay",
-    Size = UDim2.fromScale(1, 1),
-    Position = UDim2.fromScale(0, 0),
-    BackgroundColor3 = DARK,
-    BorderSizePixel = 0,
-    Active = true,
-    Visible = false,
-    ZIndex = 20
-})
-
-create("TextLabel", copyOverlay, {
-    Name = "CopyTitle",
-    Size = UDim2.new(1, -24, 0, 46),
-    Position = UDim2.fromOffset(12, 4),
-    BackgroundTransparency = 1,
-    Text = "by vr0x  •  Копирование лога",
-    Font = Enum.Font.GothamBold,
-    TextSize = 17,
-    TextColor3 = WHITE,
-    TextWrapped = true,
-    ZIndex = 21
-})
-
-local copyScroll = create("ScrollingFrame", copyOverlay, {
-    Name = "CopyScroll",
-    Size = UDim2.new(1, -24, 1, -126),
-    Position = UDim2.fromOffset(12, 50),
-    BackgroundColor3 = Color3.fromRGB(10, 15, 35),
-    BorderSizePixel = 0,
-    ScrollBarThickness = 5,
-    ScrollBarImageColor3 = NEON,
-    ScrollingDirection = Enum.ScrollingDirection.Y,
-    CanvasSize = UDim2.fromOffset(0, 0),
-    AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    Active = true,
-    ClipsDescendants = true,
-    ZIndex = 21
-})
-addCorner(copyScroll, 12)
-addStroke(copyScroll, NEON, 1, 0.4)
-
-local copyBox = create("TextBox", copyScroll, {
-    Name = "CopyTextBox",
-    Size = UDim2.new(1, -24, 0, 100),
-    Position = UDim2.fromOffset(10, 10),
-    AutomaticSize = Enum.AutomaticSize.Y,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Font = Enum.Font.Code,
-    TextSize = 14,
-    TextColor3 = Color3.fromRGB(200, 220, 255),
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Top,
-    TextWrapped = true,
-    MultiLine = true,
-    ClearTextOnFocus = false,
-    TextEditable = true,
-    RichText = false,
-    Text = "",
-    ZIndex = 22
-})
-
-local selectAllButton = createButton("SelectAllButton", "Выделить всё", 0, 0, 135, 40, Color3.fromRGB(40, 140, 120), 10, 14, copyOverlay, 23)
-selectAllButton.Position = UDim2.new(0.5, -72, 1, -38)
-
-local closeCopyButton = createButton("CloseCopyButton", "Закрыть", 0, 0, 135, 40, Color3.fromRGB(120, 60, 60), 10, 14, copyOverlay, 23)
-closeCopyButton.Position = UDim2.new(0.5, 72, 1, -38)
-
-local copySnapshot = ""
-
-local function resizeCopyBox()
-    if destroyed then return end
-    copyBox.Size = UDim2.new(1, -24, 0, math.max(100, copyScroll.AbsoluteWindowSize.Y - 20))
-end
-connect(copyScroll:GetPropertyChangedSignal("AbsoluteWindowSize"), resizeCopyBox)
-
-local function selectAllText()
-    if destroyed or not copyOverlay.Visible then return end
-    copyBox.Text = copySnapshot
-    copyBox:CaptureFocus()
-    task.defer(function()
-        if destroyed or not copyOverlay.Visible then return end
-        if copyBox:IsFocused() then
-            copyBox.CursorPosition = #copyBox.Text + 1
-            copyBox.SelectionStart = 1
-        end
-    end)
-end
-
-local function openCopyWindow(text)
-    dragging = false
-    activeInput = nil
-    copySnapshot = text
-    copyBox.Text = text
-    panel.Visible = false
-    copyOverlay.Visible = true
-    copyScroll.CanvasPosition = Vector2.zero
-    resizeCopyBox()
-    task.defer(selectAllText)
-end
-
-local function closeCopyWindow()
-    copyBox:ReleaseFocus()
-    copyOverlay.Visible = false
-    panel.Visible = true
-    copyBox.Text = ""
-    copySnapshot = ""
-    setStatus("Готов к работе", GREEN)
-end
-
-connect(selectAllButton.Activated, selectAllText)
-connect(closeCopyButton.Activated, closeCopyWindow)
-
-connect(UserInputService.InputBegan, function(input)
-    if copyOverlay.Visible and input.KeyCode == Enum.KeyCode.Escape then
-        closeCopyWindow()
-    end
+    dragging, activeInput = false, nil
 end)
 
 -- ============================================================
--- Сетевая часть
--- ============================================================
-
-local function findAnyEvent(substrList)
-    local lower = {}
-    for i, s in ipairs(substrList) do lower[i] = string.lower(s) end
-    local seen = {}
-    local matches = {}
-    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
-        if obj:IsA("RemoteEvent") and not seen[obj] then
-            local n = string.lower(obj.Name)
-            for _, sub in ipairs(lower) do
-                if string.find(n, sub, 1, true) then
-                    seen[obj] = true
-                    table.insert(matches, obj)
-                    break
-                end
-            end
-        end
-    end
-    return matches
-end
-
-local function callRemote(target, payload)
-    if not target or not target:IsA("RemoteEvent") then return false, "not RemoteEvent" end
-    log("CALL", target:GetFullName() .. " <- " .. tostring(payload))
-    local ok, err = pcall(function() target:FireServer(payload) end)
-    if not ok then
-        log("FAIL", tostring(err))
-        return false, tostring(err)
-    end
-    return true, nil
-end
-
-local function getLastUnit()
-    for _, name in ipairs({"Inventory", "Units"}) do
-        local folder = player:FindFirstChild(name)
-        if folder then
-            local unitName
-            for _, object in ipairs(folder:GetDescendants()) do
-                if object:IsA("StringValue") then
-                    unitName = object.Value ~= "" and object.Value or object.Name
-                elseif object:IsA("NumberValue") then
-                    unitName = tostring(object.Value)
-                elseif object:GetAttribute("UnitId") then
-                    unitName = tostring(object:GetAttribute("UnitId"))
-                end
-            end
-            if unitName then return unitName end
-        end
-    end
-    return nil
-end
-
 -- Пассивный хук
+-- ============================================================
+
 local function installHook()
     if hooked then return end
     if not hookmetamethod or not getgenv or not newcclosure then
@@ -622,11 +379,8 @@ local function installHook()
         end))
         hooked = true
     end)
-    if not ok then
-        log("INFO", "Hook не установлен: " .. tostring(err))
-    end
+    if not ok then log("INFO", "Hook не установлен: " .. tostring(err)) end
 end
-
 installHook()
 
 task.spawn(function()
@@ -634,8 +388,7 @@ task.spawn(function()
         if #hookQueue > 0 then
             local item = table.remove(hookQueue, 1)
             local okD, dumped = pcall(dumpArgs, item.args)
-            local s = okD and dumped or "?"
-            log(item.method, item.self:GetFullName() .. "(" .. s .. ")")
+            log(item.method, item.self:GetFullName() .. "(" .. (okD and dumped or "?") .. ")")
             lastCall = item
             table.insert(capturedPackets, item)
             while #capturedPackets > MAX_PACKETS do table.remove(capturedPackets, 1) end
@@ -648,39 +401,28 @@ end)
 -- Кнопки
 -- ============================================================
 
-connect(scanButton.Activated, function()
-    if scanning then log("INFO", "Сканирование уже идёт"); return end
-    scanning = true
+connect(scanBtn.Activated, function()
     setStatus("Сканирование...", Color3.fromRGB(120, 190, 255))
     log("SCAN", "Поиск всех RemoteEvent...")
     task.wait(0.15)
-    if destroyed then return end
-    local success, err = pcall(function()
-        local count = 0
-        for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
-            if obj:IsA("RemoteEvent") then
-                count += 1
-                log("EVENT", obj:GetFullName())
-            end
+    local count = 0
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") then
+            count += 1
+            log("EVENT", obj:GetFullName())
         end
-        log("SCAN", "Всего: " .. count)
-        setStatus("Найдено: " .. count, GREEN)
-    end)
-    if not success then
-        log("ERROR", tostring(err))
-        setStatus("Ошибка скана", RED)
     end
-    scanning = false
+    log("SCAN", "Всего: " .. count)
+    setStatus("Найдено: " .. count, GREEN)
 end)
 
-connect(testButton.Activated, function()
+connect(testBtn.Activated, function()
     log("TEST", "Вызов DataRemote / MetadataRemote")
     for _, name in ipairs({"DataRemote", "MetadataRemote"}) do
         local obj = ReplicatedStorage:FindFirstChild(name, true)
         if obj and obj:IsA("RemoteEvent") then
             log("TEST", "FireServer({}) на " .. obj:GetFullName())
-            local ok, err = pcall(function() obj:FireServer({}) end)
-            if not ok then log("FAIL", tostring(err)) end
+            pcall(function() obj:FireServer({}) end)
         else
             log("WARN", name .. " не найден")
         end
@@ -689,22 +431,48 @@ end)
 
 connect(replayBtn.Activated, function()
     if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
-    local target = lastCall.self
-    local args = lastCall.args
-    log("REPLAY", "Повтор " .. target:GetFullName())
-    local ok, err = pcall(function() target:FireServer(table.unpack(args, 1, args.n)) end)
+    local t, a = lastCall.self, lastCall.args
+    log("REPLAY", "Повтор " .. t:GetFullName())
+    local ok, err = pcall(function() t:FireServer(table.unpack(a, 1, a.n)) end)
     log("REPLAY", ok and "Отправлено" or ("Ошибка: " .. tostring(err)))
 end)
 
 connect(replay3Btn.Activated, function()
     if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
-    local target = lastCall.self
-    local args = lastCall.args
-    log("REPLAY3", "Повтор x3 " .. target:GetFullName())
+    local t, a = lastCall.self, lastCall.args
+    log("REPLAY3", "Повтор x3 " .. t:GetFullName())
     for i = 1, 3 do
-        local ok, err = pcall(function() target:FireServer(table.unpack(args, 1, args.n)) end)
+        local ok, err = pcall(function() t:FireServer(table.unpack(a, 1, a.n)) end)
         log("REPLAY3", "Попытка " .. i .. ": " .. (ok and "ok" or tostring(err)))
         task.wait(0.25)
+    end
+end)
+
+connect(hexBtn.Activated, function()
+    if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
+    log("HEX", "Разбор пакета " .. lastCall.self:GetFullName())
+    local function walk(v, path)
+        if type(v) == "table" then
+            for k, val in pairs(v) do
+                walk(val, path .. "." .. tostring(k))
+            end
+        elseif type(v) == "string" then
+            local hex, ascii = hexDump(v)
+            log("HEX", path .. " len=" .. #v)
+            log("HEX", "bytes: " .. hex)
+            log("HEX", "ascii: " .. ascii)
+            local nums = numbersFromBytes(v)
+            if #nums > 0 then
+                local s = {}
+                for i = 1, math.min(#nums, 20) do s[i] = tostring(nums[i]) end
+                log("NUMS", path .. " → " .. table.concat(s, ", "))
+            end
+        else
+            log("VAL", path .. " = " .. tostring(v))
+        end
+    end
+    for i = 1, lastCall.args.n do
+        walk(lastCall.args[i], "arg" .. i)
     end
 end)
 
@@ -717,14 +485,7 @@ connect(listBtn.Activated, function()
     end
 end)
 
-connect(dumpButton.Activated, function()
-    if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
-    log("DUMP", lastCall.method .. " " .. lastCall.self:GetFullName())
-    local okD, dumped = pcall(dumpArgs, lastCall.args)
-    log("DUMP", okD and dumped or "?")
-end)
-
-connect(clearButton.Activated, function()
+connect(clearBtn.Activated, function()
     table.clear(logs)
     table.clear(capturedPackets)
     lastCall = nil
@@ -732,7 +493,7 @@ connect(clearButton.Activated, function()
     log("INFO", "Лог и пакеты очищены")
 end)
 
-connect(copyButton.Activated, function()
+connect(copyBtn.Activated, function()
     local text = table.concat(logs, "\n")
     if text == "" then setStatus("Лог пуст", YELLOW); return end
     local copied = false
@@ -742,38 +503,17 @@ connect(copyButton.Activated, function()
         setStatus("Лог скопирован", GREEN)
         log("INFO", "Лог скопирован")
     else
-        setStatus("Ручное копирование", YELLOW)
-        openCopyWindow(text)
+        setStatus("Буфер недоступен", YELLOW)
     end
-end)
-
-connect(gemsButton.Activated, function()
-    log("INFO", "Кнопка «Гемы»")
-    local targets = findAnyEvent({"currency", "topup", "data", "gem"})
-    if #targets == 0 then log("FIND", "не найдено"); return end
-    log("FIND", "Цель: " .. targets[1]:GetFullName())
-end)
-
-connect(unitsButton.Activated, function()
-    log("INFO", "Кнопка «Юниты»")
-    local targets = findAnyEvent({"reward", "claim", "level", "unit"})
-    if #targets == 0 then log("FIND", "не найдено"); return end
-    log("FIND", "Цель: " .. targets[1]:GetFullName())
 end)
 
 screenGui.Destroying:Connect(function()
     destroyed = true
-    dragging = false
-    scanning = false
-    activeInput = nil
-    lastCall = nil
-    for _, connection in ipairs(connections) do connection:Disconnect() end
-    table.clear(connections)
-    table.clear(logs)
-    table.clear(hookQueue)
-    table.clear(capturedPackets)
+    for _, c in ipairs(connections) do c:Disconnect() end
+    table.clear(connections); table.clear(logs)
+    table.clear(hookQueue); table.clear(capturedPackets)
 end)
 
-log("INIT", "vr0x Replay Diagnostics loaded")
+log("INIT", "vr0x Hex Dumper loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
 setStatus("Готов к работе", GREEN)

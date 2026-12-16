@@ -1,12 +1,12 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x diagnostic panel v3
+-- vr0x diagnostic panel v4 (full hook + fallback)
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TextService = game:GetService("TextService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -21,10 +21,12 @@ local GREEN = Color3.fromRGB(110, 255, 175)
 local YELLOW = Color3.fromRGB(255, 195, 100)
 local RED = Color3.fromRGB(255, 100, 100)
 
-local MAX_LOGS = 300
+local MAX_LOGS = 400
 local logs = {}
 local connections = {}
 local destroyed = false
+local hooked = false
+local lastCall = nil
 
 local function connect(signal, callback)
     local c = signal:Connect(callback)
@@ -49,6 +51,31 @@ local function addStroke(parent, color, thickness, transparency)
     return stroke
 end
 
+local function safeEncode(v)
+    local ok, res = pcall(function()
+        return HttpService:JSONEncode(v)
+    end)
+    if ok then return res end
+    return tostring(v)
+end
+
+local function dumpArgs(args)
+    local out = {}
+    for i = 1, #args do
+        local v = args[i]
+        if type(v) == "table" or type(v) == "userdata" then
+            out[i] = safeEncode(v)
+        else
+            out[i] = tostring(v)
+        end
+    end
+    return table.concat(out, ", ")
+end
+
+-- ============================================================
+-- UI
+-- ============================================================
+
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "Vr0xPanel"
 screenGui.ResetOnSpawn = false
@@ -57,7 +84,7 @@ screenGui.DisplayOrder = 100
 screenGui.Parent = playerGui
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(360, 520)
+panel.Size = UDim2.fromOffset(360, 540)
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Position = UDim2.fromScale(0.5, 0.5)
 panel.BackgroundColor3 = DARK
@@ -65,7 +92,6 @@ panel.BorderSizePixel = 0
 panel.Active = true
 panel.ZIndex = 2
 panel.Parent = screenGui
-
 addCorner(panel, 16)
 local panelStroke = addStroke(panel, NEON, 1.5, 0.4)
 
@@ -90,7 +116,7 @@ end)
 
 local logFrame = Instance.new("ScrollingFrame")
 logFrame.Size = UDim2.fromOffset(340, 360)
-logFrame.Position = UDim2.fromOffset(10, 60)
+logFrame.Position = UDim2.fromOffset(10, 55)
 logFrame.BackgroundColor3 = Color3.fromRGB(10, 15, 35)
 logFrame.BorderSizePixel = 0
 logFrame.CanvasSize = UDim2.fromOffset(0, 0)
@@ -99,6 +125,7 @@ logFrame.ScrollBarThickness = 4
 logFrame.ScrollBarImageColor3 = NEON
 logFrame.Parent = panel
 addCorner(logFrame, 10)
+addStroke(logFrame, Color3.fromRGB(60, 90, 160), 1, 0.5)
 
 local logLabel = Instance.new("TextLabel")
 logLabel.Size = UDim2.fromOffset(320, 340)
@@ -121,6 +148,11 @@ local function refreshLog()
     local h = math.max(340, bounds.Y + 8)
     logLabel.Size = UDim2.fromOffset(320, h)
     logFrame.CanvasSize = UDim2.fromOffset(0, math.max(360, h + 16))
+    task.defer(function()
+        if destroyed then return end
+        local maxScroll = math.max(0, logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y)
+        logFrame.CanvasPosition = Vector2.new(0, maxScroll)
+    end)
 end
 
 local function log(level, message)
@@ -149,8 +181,11 @@ local function makeButton(name, text, x, y, w, h, color)
     return b
 end
 
-local clearBtn = makeButton("ClearBtn", "Очистить", 10, 430, 110, 34, Color3.fromRGB(120, 60, 60))
-local copyBtn = makeButton("CopyBtn", "Скопировать лог", 130, 430, 240, 34, Color3.fromRGB(40, 140, 120))
+local clearBtn = makeButton("ClearBtn", "Очистить", 10, 428, 110, 32, Color3.fromRGB(120, 60, 60))
+local copyBtn = makeButton("CopyBtn", "Копировать", 130, 428, 110, 32, Color3.fromRGB(40, 140, 120))
+local testBtn = makeButton("TestBtn", "Тест Data", 250, 428, 100, 32, Color3.fromRGB(60, 100, 160))
+local dumpBtn = makeButton("DumpBtn", "Дамп", 10, 466, 110, 32, Color3.fromRGB(60, 100, 160))
+local probeBtn = makeButton("ProbeBtn", "Все события", 130, 466, 220, 32, Color3.fromRGB(60, 100, 160))
 
 clearBtn.Activated:Connect(function()
     table.clear(logs)
@@ -236,41 +271,128 @@ copyBtn.Activated:Connect(function()
     end
 end)
 
--- Перехват FireServer / InvokeServer
-local hooked = false
+-- ============================================================
+-- Hook
+-- ============================================================
+
 local function installHook()
     if hooked then return end
     if not hookmetamethod or not getgenv then
-        log("INFO", "Hook недоступен")
+        log("INFO", "hookmetamethod недоступен")
         return
     end
-    local ok = pcall(function()
+    local ok, err = pcall(function()
         local old
         old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
             local method = getnamecallmethod()
-            if method == "FireServer" and self:IsA("RemoteEvent") then
+            if method == "FireServer" or method == "InvokeServer" then
                 local args = {...}
-                local s = {}
-                for i, v in ipairs(args) do s[i] = tostring(v) end
-                log("FIRE", self:GetFullName() .. "(" .. table.concat(s, ", ") .. ")")
-            elseif method == "InvokeServer" and self:IsA("RemoteFunction") then
-                local args = {...}
-                local s = {}
-                for i, v in ipairs(args) do s[i] = tostring(v) end
-                log("INVOKE", self:GetFullName() .. "(" .. table.concat(s, ", ") .. ")")
-                local res = old(self, ...)
-                log("RESULT", tostring(res))
-                return res
+                local argsStr = dumpArgs(args)
+                log(method == "FireServer" and "FIRE" or "INVOKE",
+                    self:GetFullName() .. "(" .. argsStr .. ")")
+                lastCall = { self = self, args = args, method = method }
+                if method == "InvokeServer" then
+                    local res = old(self, ...)
+                    log("RESULT", tostring(res))
+                    return res
+                end
             end
             return old(self, ...)
         end))
         hooked = true
     end)
-    if not ok then log("INFO", "Hook не установлен") end
+    if not ok then
+        log("INFO", "Hook не установлен: " .. tostring(err))
+    end
 end
 
 installHook()
 
-log("INIT", "v3 diagnostic loaded")
+-- Перехват событий через getconnections (если доступно)
+local function installConnectionHook()
+    if not getconnections then return end
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") then
+            pcall(function()
+                for _, conn in ipairs(getconnections(obj.OnClientEvent)) do
+                    if conn.Function then
+                        local oldFn = conn.Function
+                        conn:Disable()
+                        local newConn = obj.OnClientEvent:Connect(function(...)
+                            local args = {...}
+                            log("RECV", obj:GetFullName() .. "(" .. dumpArgs(args) .. ")")
+                            pcall(oldFn, ...)
+                        end)
+                        table.insert(connections, newConn)
+                    end
+                end
+            end)
+        end
+    end
+end
+
+installConnectionHook()
+
+-- ============================================================
+-- Кнопки
+-- ============================================================
+
+testBtn.Activated:Connect(function()
+    log("INFO", "Тест DataRemote/MetadataRemote")
+    for _, name in ipairs({"DataRemote", "MetadataRemote"}) do
+        local obj = ReplicatedStorage:FindFirstChild(name, true)
+        if obj and obj:IsA("RemoteEvent") then
+            log("TEST", "FireServer({}) на " .. obj:GetFullName())
+            local ok, err = pcall(function() obj:FireServer({}) end)
+            if not ok then log("FAIL", tostring(err)) end
+        elseif obj and obj:IsA("RemoteFunction") then
+            log("TEST", "InvokeServer({}) на " .. obj:GetFullName())
+            local ok, res = pcall(function() return obj:InvokeServer({}) end)
+            if ok then log("RESULT", tostring(res)) else log("FAIL", tostring(res)) end
+        else
+            log("WARN", name .. " не найден")
+        end
+    end
+end)
+
+dumpBtn.Activated:Connect(function()
+    if not lastCall then
+        log("INFO", "Нет перехваченных вызовов")
+        return
+    end
+    log("DUMP", "Последний вызов: " .. lastCall.method .. " " .. lastCall.self:GetFullName())
+    for i, v in ipairs(lastCall.args) do
+        log("DUMP", i .. ": " .. safeEncode(v))
+    end
+end)
+
+probeBtn.Activated:Connect(function()
+    log("INFO", "Проверка всех RemoteEvent")
+    local count = 0
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") then
+            count += 1
+            local ok, err = pcall(function() obj:FireServer() end)
+            log("PROBE", obj:GetFullName() .. " → " .. (ok and "ok" or tostring(err)))
+        elseif obj:IsA("RemoteFunction") then
+            count += 1
+            local ok, res = pcall(function() return obj:InvokeServer() end)
+            log("PROBE", obj:GetFullName() .. " → " .. (ok and tostring(res) or tostring(res)))
+        end
+    end
+    log("PROBE", "Всего проверено: " .. count)
+end)
+
+-- ============================================================
+-- Очистка
+-- ============================================================
+
+screenGui.Destroying:Connect(function()
+    destroyed = true
+    for _, c in ipairs(connections) do c:Disconnect() end
+    table.clear(connections)
+end)
+
+log("INIT", "v4 diagnostic loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
-log("INFO", "Сделай в игре: продай юнита, забери награду, открой кейс")
+log("INFO", "1) Сделай действие в игре (продажа) 2) Смотри FIRE/INVOKE 3) Копировать лог")

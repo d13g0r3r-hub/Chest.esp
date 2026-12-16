@@ -1,5 +1,5 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x Delta build (fixed)
+-- vr0x Delta build (final)
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -60,6 +60,7 @@ local function tween(object, duration, properties)
     return animation
 end
 
+-- Исправленный dumpArgs (обходит баг __namecall)
 local function dumpArgs(args)
     local out = {}
     for i = 1, #args do
@@ -67,7 +68,7 @@ local function dumpArgs(args)
         local t = type(v)
         if t == "table" then
             local ok, res = pcall(function()
-                return HttpService:JSONEncode(v)
+                return HttpService.JSONEncode(HttpService, v)
             end)
             if ok and res then
                 out[i] = res

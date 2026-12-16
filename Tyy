@@ -1,5 +1,5 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x | Hex Dumper + Replay
+-- vr0x | ChristmasPass Test
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -23,7 +23,7 @@ local RED = Color3.fromRGB(255, 100, 100)
 
 local PANEL_WIDTH = 340
 local PANEL_HEIGHT = 500
-local MAX_LOGS = 200
+local MAX_LOGS = 300
 local MAX_PACKETS = 30
 
 local logs = {}
@@ -65,10 +65,6 @@ local function tween(obj, dur, props)
     return a
 end
 
--- ============================================================
--- Сериализация аргументов
--- ============================================================
-
 local function dumpArgs(args)
     local seen, budget = {}, 80
     local function ser(v, d)
@@ -103,35 +99,6 @@ local function dumpArgs(args)
         res[i] = ok and s or "<err>"
     end
     return table.concat(res, ", ")
-end
-
--- Hex-дамп строки
-local function hexDump(s)
-    local out = {}
-    local len = #s
-    for i = 1, math.min(len, 128) do
-        out[i] = string.format("%02X", string.byte(s, i))
-    end
-    local hex = table.concat(out, " ")
-    local ascii = {}
-    for i = 1, math.min(len, 128) do
-        local b = string.byte(s, i)
-        ascii[i] = (b >= 32 and b <= 126) and string.char(b) or "."
-    end
-    return hex, table.concat(ascii)
-end
-
--- Попытка вытащить числа из байтов (LE и BE)
-local function numbersFromBytes(s)
-    local res = {}
-    local len = #s
-    for i = 1, len - 1, 2 do
-        local lo, hi = string.byte(s, i), string.byte(s, i + 1)
-        if lo and hi then
-            table.insert(res, lo + hi * 256)
-        end
-    end
-    return res
 end
 
 -- ============================================================
@@ -240,18 +207,19 @@ local function createButton(name, text, x, y, w, h, color, radius, textSize)
     return b
 end
 
--- Кнопки: 4 ряда по 2 (влезают на 500px)
 local scanBtn = createButton("ScanBtn", "Сканировать", 15, 58, 150, 38, Color3.fromRGB(80, 80, 140), 10, 13)
 local testBtn = createButton("TestBtn", "Тест Data", 175, 58, 150, 38, Color3.fromRGB(60, 100, 160), 10, 13)
-local replayBtn = createButton("ReplayBtn", "Повторить", 15, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
-local replay3Btn = createButton("Replay3Btn", "Повторить 3x", 175, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
-local hexBtn = createButton("HexBtn", "Hex-дамп", 15, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
-local listBtn = createButton("ListBtn", "Список пакетов", 175, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
-local copyBtn = createButton("CopyBtn", "Копировать", 15, 186, 150, 34, Color3.fromRGB(40, 140, 120), 8, 13)
-local clearBtn = createButton("ClearBtn", "Очистить", 175, 186, 150, 34, Color3.fromRGB(120, 60, 60), 8, 13)
+local xmasTierBtn = createButton("XmasTierBtn", "Xmas ClaimTier", 15, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
+local xmasAllBtn = createButton("XmasAllBtn", "Xmas ClaimAll", 175, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
+local xmasQuestBtn = createButton("XmasQuestBtn", "Xmas ClaimQuest", 15, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
+local xmasUpdateBtn = createButton("XmasUpdateBtn", "Xmas Update", 175, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
+local replayBtn = createButton("ReplayBtn", "Повторить", 15, 186, 150, 34, Color3.fromRGB(40, 140, 120), 8, 13)
+local dumpBtn = createButton("DumpBtn", "Дамп", 175, 186, 150, 34, Color3.fromRGB(60, 100, 160), 8, 13)
+local copyBtn = createButton("CopyBtn", "Копировать", 15, 226, 150, 34, Color3.fromRGB(40, 140, 120), 8, 13)
+local clearBtn = createButton("ClearBtn", "Очистить", 175, 226, 150, 34, Color3.fromRGB(120, 60, 60), 8, 13)
 
 local statusLabel = create("TextLabel", panel, {
-    Size = UDim2.fromOffset(300, 16), Position = UDim2.fromOffset(20, 226),
+    Size = UDim2.fromOffset(300, 16), Position = UDim2.fromOffset(20, 266),
     BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 10,
     TextColor3 = GREEN, Text = "● Готов к работе",
     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 5
@@ -265,10 +233,10 @@ end
 
 local logFrame = create("ScrollingFrame", panel, {
     Name = "LogPanel",
-    Size = UDim2.fromOffset(320, 250),
-    Position = UDim2.fromOffset(10, 244),
+    Size = UDim2.fromOffset(320, 214),
+    Position = UDim2.fromOffset(10, 282),
     BackgroundColor3 = Color3.fromRGB(10, 15, 35),
-    BorderSizePixel = 0, CanvasSize = UDim2.fromOffset(0, 250),
+    BorderSizePixel = 0, CanvasSize = UDim2.fromOffset(0, 214),
     AutomaticCanvasSize = Enum.AutomaticSize.None,
     ScrollingDirection = Enum.ScrollingDirection.Y,
     ScrollBarThickness = 4, ScrollBarImageColor3 = NEON,
@@ -279,7 +247,7 @@ addCorner(logFrame, 10)
 addStroke(logFrame, Color3.fromRGB(60, 90, 160), 1, 0.5)
 
 local logLabel = create("TextLabel", logFrame, {
-    Size = UDim2.fromOffset(296, 234), Position = UDim2.fromOffset(10, 8),
+    Size = UDim2.fromOffset(296, 198), Position = UDim2.fromOffset(10, 8),
     BackgroundTransparency = 1, BorderSizePixel = 0,
     Font = Enum.Font.Code, TextSize = 10,
     TextColor3 = Color3.fromRGB(200, 220, 255),
@@ -300,10 +268,10 @@ local function refreshLog()
     local ok, bounds = pcall(function()
         return TextService:GetTextSize(text, 10, Enum.Font.Code, Vector2.new(296, 1000000))
     end)
-    local h = 234
-    if ok and bounds then h = math.max(234, bounds.Y + 8) end
+    local h = 198
+    if ok and bounds then h = math.max(198, bounds.Y + 8) end
     logLabel.Size = UDim2.fromOffset(296, h)
-    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(250, h + 16))
+    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(214, h + 16))
     task.defer(scrollToBottom)
 end
 
@@ -357,10 +325,7 @@ connect(UserInputService.WindowFocusReleased, function()
     dragging, activeInput = false, nil
 end)
 
--- ============================================================
 -- Пассивный хук
--- ============================================================
-
 local function installHook()
     if hooked then return end
     if not hookmetamethod or not getgenv or not newcclosure then
@@ -429,6 +394,60 @@ connect(testBtn.Activated, function()
     end
 end)
 
+-- ChristmasPass.ClaimTier
+connect(xmasTierBtn.Activated, function()
+    local obj = ReplicatedStorage:FindFirstChild("ClaimTier", true)
+    if not obj or not obj:IsA("RemoteEvent") then
+        log("XMAS", "ClaimTier не найден")
+        return
+    end
+    log("XMAS", "FireServer с разными тирами...")
+    for tier = 1, 20 do
+        local ok, err = pcall(function() obj:FireServer(tier) end)
+        log("XMAS", "tier=" .. tier .. " → " .. (ok and "ok" or tostring(err)))
+        task.wait(0.1)
+    end
+end)
+
+-- ChristmasPass.ClaimAll
+connect(xmasAllBtn.Activated, function()
+    local obj = ReplicatedStorage:FindFirstChild("ClaimAll", true)
+    if not obj or not obj:IsA("RemoteEvent") then
+        log("XMAS", "ClaimAll не найден")
+        return
+    end
+    log("XMAS", "ClaimAll FireServer()")
+    local ok, err = pcall(function() obj:FireServer() end)
+    log("XMAS", "ClaimAll → " .. (ok and "ok" or tostring(err)))
+end)
+
+-- ChristmasPass.ClaimQuest
+connect(xmasQuestBtn.Activated, function()
+    local obj = ReplicatedStorage:FindFirstChild("ClaimQuest", true)
+    if not obj or not obj:IsA("RemoteEvent") then
+        log("XMAS", "ClaimQuest не найден")
+        return
+    end
+    log("XMAS", "ClaimQuest FireServer с questId...")
+    for i = 1, 10 do
+        local ok, err = pcall(function() obj:FireServer(i) end)
+        log("XMAS", "quest=" .. i .. " → " .. (ok and "ok" or tostring(err)))
+        task.wait(0.1)
+    end
+end)
+
+-- ChristmasPass.Update
+connect(xmasUpdateBtn.Activated, function()
+    local obj = ReplicatedStorage:FindFirstChild("Update", true)
+    if not obj or not obj:IsA("RemoteEvent") then
+        log("XMAS", "Update не найден")
+        return
+    end
+    log("XMAS", "Update FireServer()")
+    local ok, err = pcall(function() obj:FireServer() end)
+    log("XMAS", "Update → " .. (ok and "ok" or tostring(err)))
+end)
+
 connect(replayBtn.Activated, function()
     if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
     local t, a = lastCall.self, lastCall.args
@@ -437,52 +456,11 @@ connect(replayBtn.Activated, function()
     log("REPLAY", ok and "Отправлено" or ("Ошибка: " .. tostring(err)))
 end)
 
-connect(replay3Btn.Activated, function()
+connect(dumpBtn.Activated, function()
     if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
-    local t, a = lastCall.self, lastCall.args
-    log("REPLAY3", "Повтор x3 " .. t:GetFullName())
-    for i = 1, 3 do
-        local ok, err = pcall(function() t:FireServer(table.unpack(a, 1, a.n)) end)
-        log("REPLAY3", "Попытка " .. i .. ": " .. (ok and "ok" or tostring(err)))
-        task.wait(0.25)
-    end
-end)
-
-connect(hexBtn.Activated, function()
-    if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
-    log("HEX", "Разбор пакета " .. lastCall.self:GetFullName())
-    local function walk(v, path)
-        if type(v) == "table" then
-            for k, val in pairs(v) do
-                walk(val, path .. "." .. tostring(k))
-            end
-        elseif type(v) == "string" then
-            local hex, ascii = hexDump(v)
-            log("HEX", path .. " len=" .. #v)
-            log("HEX", "bytes: " .. hex)
-            log("HEX", "ascii: " .. ascii)
-            local nums = numbersFromBytes(v)
-            if #nums > 0 then
-                local s = {}
-                for i = 1, math.min(#nums, 20) do s[i] = tostring(nums[i]) end
-                log("NUMS", path .. " → " .. table.concat(s, ", "))
-            end
-        else
-            log("VAL", path .. " = " .. tostring(v))
-        end
-    end
-    for i = 1, lastCall.args.n do
-        walk(lastCall.args[i], "arg" .. i)
-    end
-end)
-
-connect(listBtn.Activated, function()
-    log("LIST", "Пакетов в буфере: " .. #capturedPackets)
-    for i = math.max(1, #capturedPackets - 9), #capturedPackets do
-        local p = capturedPackets[i]
-        local okD, dumped = pcall(dumpArgs, p.args)
-        log("PKT#" .. i, p.self:GetFullName() .. " " .. (okD and dumped or "?"))
-    end
+    log("DUMP", lastCall.method .. " " .. lastCall.self:GetFullName())
+    local okD, dumped = pcall(dumpArgs, lastCall.args)
+    log("DUMP", okD and dumped or "?")
 end)
 
 connect(clearBtn.Activated, function()
@@ -514,6 +492,6 @@ screenGui.Destroying:Connect(function()
     table.clear(hookQueue); table.clear(capturedPackets)
 end)
 
-log("INIT", "vr0x Hex Dumper loaded")
+log("INIT", "vr0x Xmas build loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
 setStatus("Готов к работе", GREEN)

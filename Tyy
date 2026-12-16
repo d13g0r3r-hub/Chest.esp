@@ -4,30 +4,33 @@ local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 -- Удаление старой панели
 local oldGui = playerGui:FindFirstChild("Vr0xPanel")
+
 if oldGui then
     oldGui:Destroy()
 end
 
--- Основные цвета
-local WHITE = Color3.new(1, 1, 1)
+-- Цветовая палитра
+local WHITE = Color3.fromRGB(255, 255, 255)
 local NEON = Color3.fromRGB(90, 140, 255)
 local DARK = Color3.fromRGB(15, 25, 60)
 
--- Создание скругления
+-- Скругление углов
 local function addCorner(parent, radius)
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, radius)
     corner.Parent = parent
+
     return corner
 end
 
--- Создание обводки
+-- Обводка
 local function addStroke(parent, color, thickness, transparency)
     local stroke = Instance.new("UIStroke")
     stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -35,10 +38,11 @@ local function addStroke(parent, color, thickness, transparency)
     stroke.Thickness = thickness
     stroke.Transparency = transparency
     stroke.Parent = parent
+
     return stroke
 end
 
--- Создание анимации
+-- Плавная анимация
 local function tween(object, duration, properties)
     local info = TweenInfo.new(
         duration,
@@ -46,8 +50,14 @@ local function tween(object, duration, properties)
         Enum.EasingDirection.Out
     )
 
-    local animation = TweenService:Create(object, info, properties)
+    local animation = TweenService:Create(
+        object,
+        info,
+        properties
+    )
+
     animation:Play()
+
     return animation
 end
 
@@ -82,7 +92,7 @@ uiScale.Name = "AdaptiveScale"
 uiScale.Scale = 1
 uiScale.Parent = panel
 
--- Мягкая тень
+-- Тень
 local shadow = Instance.new("Frame")
 shadow.Name = "Shadow"
 shadow.Size = UDim2.new(1, 12, 1, 12)
@@ -121,7 +131,7 @@ title.Text = "by vr0x"
 title.Font = Enum.Font.GothamBlack
 title.TextSize = 28
 title.TextColor3 = WHITE
-title.TextStrokeColor3 = Color3.fromRGB(80, 120, 255)
+title.TextStrokeColor3 = NEON
 title.TextStrokeTransparency = 0.7
 title.TextXAlignment = Enum.TextXAlignment.Center
 title.TextYAlignment = Enum.TextYAlignment.Center
@@ -132,11 +142,17 @@ title.Parent = panel
 local titleGradient = Instance.new("UIGradient")
 titleGradient.Name = "RainbowGlow"
 titleGradient.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(185, 195, 255)),
+    ColorSequenceKeypoint.new(
+        0,
+        Color3.fromRGB(185, 195, 255)
+    ),
     ColorSequenceKeypoint.new(0.35, WHITE),
     ColorSequenceKeypoint.new(0.5, WHITE),
     ColorSequenceKeypoint.new(0.65, WHITE),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(185, 195, 255))
+    ColorSequenceKeypoint.new(
+        1,
+        Color3.fromRGB(185, 195, 255)
+    )
 })
 titleGradient.Rotation = 20
 titleGradient.Parent = title
@@ -144,7 +160,9 @@ titleGradient.Parent = title
 -- Радужный перелив
 local rainbowConnection = RunService.RenderStepped:Connect(function()
     title.TextColor3 = Color3.fromHSV(
-        (math.sin(tick()) * 0.5 + 0.5), 1, 1
+        (math.sin(tick()) * 0.5 + 0.5),
+        1,
+        1
     )
 
     titleGradient.Offset = Vector2.new(
@@ -177,15 +195,27 @@ dividerGradient.Transparency = NumberSequence.new({
 dividerGradient.Parent = divider
 
 -- Создание кнопок
-local function createButton(name, text, x, y, width, height, color, radius, textSize)
+local function createButton(
+    name,
+    text,
+    x,
+    y,
+    width,
+    height,
+    color,
+    radius,
+    textSize
+)
     local button = Instance.new("TextButton")
     button.Name = name
     button.Size = UDim2.fromOffset(width, height)
     button.AnchorPoint = Vector2.new(0.5, 0.5)
+
     button.Position = UDim2.fromOffset(
         x + width / 2,
         y + height / 2
     )
+
     button.BackgroundColor3 = color
     button.BorderSizePixel = 0
     button.AutoButtonColor = false
@@ -211,12 +241,15 @@ local function createButton(name, text, x, y, width, height, color, radius, text
     local gradient = Instance.new("UIGradient")
     gradient.Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, WHITE),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(215, 225, 245))
+        ColorSequenceKeypoint.new(
+            1,
+            Color3.fromRGB(215, 225, 245)
+        )
     })
     gradient.Rotation = 90
     gradient.Parent = button
 
-    -- Масштаб нажатия
+    -- Масштаб кнопки
     local buttonScale = Instance.new("UIScale")
     buttonScale.Scale = 1
     buttonScale.Parent = button
@@ -248,6 +281,7 @@ local function createButton(name, text, x, y, width, height, color, radius, text
 
     button.Activated:Connect(function()
         pressId += 1
+
         local currentId = pressId
 
         local shrink = tween(buttonScale, 0.08, {
@@ -327,7 +361,12 @@ logFrame.ZIndex = 3
 logFrame.Parent = panel
 
 addCorner(logFrame, 10)
-addStroke(logFrame, Color3.fromRGB(60, 90, 160), 1, 0.5)
+addStroke(
+    logFrame,
+    Color3.fromRGB(60, 90, 160),
+    1,
+    0.5
+)
 
 -- Текст логов
 local logLabel = Instance.new("TextLabel")
@@ -349,12 +388,12 @@ logLabel.Text = ""
 logLabel.ZIndex = 4
 logLabel.Parent = logFrame
 
--- Отступ снизу
+-- Нижний отступ
 local logPadding = Instance.new("UIPadding")
 logPadding.PaddingBottom = UDim.new(0, 8)
 logPadding.Parent = logFrame
 
--- Получение размера экрана
+-- Размер экрана
 local function getViewport()
     local camera = workspace.CurrentCamera
 
@@ -368,6 +407,7 @@ end
 -- Ограничение позиции
 local function clampPosition(x, y)
     local viewport = getViewport()
+
     local halfWidth = 160 * uiScale.Scale
     local halfHeight = 210 * uiScale.Scale
 
@@ -398,8 +438,11 @@ local function updateScale()
 
     local position = panel.Position
 
-    local centerX = position.X.Scale * viewport.X + position.X.Offset
-    local centerY = position.Y.Scale * viewport.Y + position.Y.Offset
+    local centerX = position.X.Scale * viewport.X
+        + position.X.Offset
+
+    local centerY = position.Y.Scale * viewport.Y
+        + position.Y.Offset
 
     panel.Position = clampPosition(centerX, centerY)
 end
@@ -430,7 +473,7 @@ local cameraConnection = workspace:GetPropertyChangedSignal(
 
 bindCamera()
 
--- Перетаскивание панели
+-- Перетаскивание
 local dragging = false
 local dragStart
 local startPosition
@@ -448,6 +491,7 @@ local function isInteractive(position)
             if object:IsA("GuiButton")
                 or object == logFrame
                 or object:IsDescendantOf(logFrame) then
+
                 return true
             end
         end
@@ -476,7 +520,9 @@ panel.InputBegan:Connect(function(input)
 end)
 
 -- Обновление позиции
-local inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
+local inputChangedConnection =
+    UserInputService.InputChanged:Connect(function(input)
+
     if not dragging or not activeInput then
         return
     end
@@ -504,7 +550,9 @@ local inputChangedConnection = UserInputService.InputChanged:Connect(function(in
 end)
 
 -- Завершение перетаскивания
-local inputEndedConnection = UserInputService.InputEnded:Connect(function(input)
+local inputEndedConnection =
+    UserInputService.InputEnded:Connect(function(input)
+
     if input == activeInput then
         dragging = false
         activeInput = nil
@@ -512,7 +560,9 @@ local inputEndedConnection = UserInputService.InputEnded:Connect(function(input)
 end)
 
 -- Сброс при потере фокуса
-local focusConnection = UserInputService.WindowFocusReleased:Connect(function()
+local focusConnection =
+    UserInputService.WindowFocusReleased:Connect(function()
+
     dragging = false
     activeInput = nil
 end)
@@ -538,13 +588,16 @@ local MAX_LOGS = 60
 local function scrollToBottom()
     local maxScroll = math.max(
         0,
-        logFrame.AbsoluteCanvasSize.Y - logFrame.AbsoluteWindowSize.Y
+        logFrame.AbsoluteCanvasSize.Y
+            - logFrame.AbsoluteWindowSize.Y
     )
 
     logFrame.CanvasPosition = Vector2.new(0, maxScroll)
 end
 
-logFrame:GetPropertyChangedSignal("AbsoluteCanvasSize"):Connect(scrollToBottom)
+logFrame:GetPropertyChangedSignal(
+    "AbsoluteCanvasSize"
+):Connect(scrollToBottom)
 
 -- Добавление записи
 local function log(level, message)
@@ -566,26 +619,71 @@ local function log(level, message)
     logLabel.Text = table.concat(logs, "\n")
 
     task.defer(scrollToBottom)
+
     print(line)
 end
 
--- Обработчики кнопок
+-- Состояние сканирования
+local scanning = false
+
+-- Инвентаризация событий в Studio
+local function scanRemoteEvents()
+    if scanning then
+        return
+    end
+
+    if not RunService:IsStudio() then
+        log("INFO", "Доступно только в Roblox Studio")
+        return
+    end
+
+    scanning = true
+    scanButton.Text = "Сканирование..."
+
+    log("SCAN", "Начинаю сканирование...")
+
+    local success, err = pcall(function()
+        local count = 0
+
+        for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+            if obj:IsA("RemoteEvent") then
+                count += 1
+
+                log("EVENT", obj:GetFullName())
+            end
+        end
+
+        log("SCAN", "Всего: " .. count)
+    end)
+
+    if not success then
+        log("ERROR", tostring(err))
+    end
+
+    scanning = false
+    scanButton.Text = "Сканировать"
+end
+
+-- Обработчик гемов
 gemsButton.Activated:Connect(function()
     log("INFO", "Нажата кнопка «Гемы»")
 end)
 
+-- Обработчик юнитов
 unitsButton.Activated:Connect(function()
     log("INFO", "Нажата кнопка «Юниты»")
 end)
 
-scanButton.Activated:Connect(function()
-    log("INFO", "Нажата кнопка «Сканировать»")
-end)
+-- Обработчик сканирования
+scanButton.Activated:Connect(scanRemoteEvents)
 
+-- Очистка логов
 clearButton.Activated:Connect(function()
     table.clear(logs)
+
     logLabel.Text = ""
     logFrame.CanvasPosition = Vector2.zero
+
     log("INFO", "Лог очищен")
 end)
 

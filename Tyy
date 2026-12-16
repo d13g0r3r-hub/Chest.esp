@@ -1,5 +1,5 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x | ChristmasPass Test
+-- vr0x | ChristmasPass Edge Test
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -24,7 +24,6 @@ local RED = Color3.fromRGB(255, 100, 100)
 local PANEL_WIDTH = 340
 local PANEL_HEIGHT = 500
 local MAX_LOGS = 300
-local MAX_PACKETS = 30
 
 local logs = {}
 local connections = {}
@@ -207,16 +206,15 @@ local function createButton(name, text, x, y, w, h, color, radius, textSize)
     return b
 end
 
-local scanBtn = createButton("ScanBtn", "Сканировать", 15, 58, 150, 38, Color3.fromRGB(80, 80, 140), 10, 13)
-local testBtn = createButton("TestBtn", "Тест Data", 175, 58, 150, 38, Color3.fromRGB(60, 100, 160), 10, 13)
-local xmasTierBtn = createButton("XmasTierBtn", "Xmas ClaimTier", 15, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
-local xmasAllBtn = createButton("XmasAllBtn", "Xmas ClaimAll", 175, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
-local xmasQuestBtn = createButton("XmasQuestBtn", "Xmas ClaimQuest", 15, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
-local xmasUpdateBtn = createButton("XmasUpdateBtn", "Xmas Update", 175, 144, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
+-- Кнопки
+local edgeBtn = createButton("EdgeBtn", "Edge Tier", 15, 58, 150, 38, Color3.fromRGB(40, 140, 120), 10, 13)
+local testRewardBtn = createButton("TestRewardBtn", "TestReward", 175, 58, 150, 38, Color3.fromRGB(60, 100, 160), 10, 13)
+local claimAllBtn = createButton("ClaimAllBtn", "ClaimAll", 15, 102, 150, 36, Color3.fromRGB(40, 140, 120), 8, 13)
+local update100Btn = createButton("Update100Btn", "Update 100", 175, 102, 150, 36, Color3.fromRGB(60, 100, 160), 8, 13)
+local captureBtn = createButton("CaptureBtn", "Захват покупки", 15, 144, 310, 34, Color3.fromRGB(60, 100, 160), 8, 13)
 local replayBtn = createButton("ReplayBtn", "Повторить", 15, 186, 150, 34, Color3.fromRGB(40, 140, 120), 8, 13)
-local dumpBtn = createButton("DumpBtn", "Дамп", 175, 186, 150, 34, Color3.fromRGB(60, 100, 160), 8, 13)
-local copyBtn = createButton("CopyBtn", "Копировать", 15, 226, 150, 34, Color3.fromRGB(40, 140, 120), 8, 13)
-local clearBtn = createButton("ClearBtn", "Очистить", 175, 226, 150, 34, Color3.fromRGB(120, 60, 60), 8, 13)
+local copyBtn = createButton("CopyBtn", "Копировать", 175, 186, 150, 34, Color3.fromRGB(40, 140, 120), 8, 13)
+local clearBtn = createButton("ClearBtn", "Очистить", 15, 226, 150, 34, Color3.fromRGB(120, 60, 60), 8, 13)
 
 local statusLabel = create("TextLabel", panel, {
     Size = UDim2.fromOffset(300, 16), Position = UDim2.fromOffset(20, 266),
@@ -356,7 +354,7 @@ task.spawn(function()
             log(item.method, item.self:GetFullName() .. "(" .. (okD and dumped or "?") .. ")")
             lastCall = item
             table.insert(capturedPackets, item)
-            while #capturedPackets > MAX_PACKETS do table.remove(capturedPackets, 1) end
+            while #capturedPackets > 30 do table.remove(capturedPackets, 1) end
         end
         task.wait(0.05)
     end
@@ -366,51 +364,55 @@ end)
 -- Кнопки
 -- ============================================================
 
-connect(scanBtn.Activated, function()
-    setStatus("Сканирование...", Color3.fromRGB(120, 190, 255))
-    log("SCAN", "Поиск всех RemoteEvent...")
-    task.wait(0.15)
-    local count = 0
-    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
-        if obj:IsA("RemoteEvent") then
-            count += 1
-            log("EVENT", obj:GetFullName())
-        end
-    end
-    log("SCAN", "Всего: " .. count)
-    setStatus("Найдено: " .. count, GREEN)
-end)
-
-connect(testBtn.Activated, function()
-    log("TEST", "Вызов DataRemote / MetadataRemote")
-    for _, name in ipairs({"DataRemote", "MetadataRemote"}) do
-        local obj = ReplicatedStorage:FindFirstChild(name, true)
-        if obj and obj:IsA("RemoteEvent") then
-            log("TEST", "FireServer({}) на " .. obj:GetFullName())
-            pcall(function() obj:FireServer({}) end)
-        else
-            log("WARN", name .. " не найден")
-        end
-    end
-end)
-
--- ChristmasPass.ClaimTier
-connect(xmasTierBtn.Activated, function()
+connect(edgeBtn.Activated, function()
     local obj = ReplicatedStorage:FindFirstChild("ClaimTier", true)
     if not obj or not obj:IsA("RemoteEvent") then
         log("XMAS", "ClaimTier не найден")
         return
     end
-    log("XMAS", "FireServer с разными тирами...")
-    for tier = 1, 20 do
-        local ok, err = pcall(function() obj:FireServer(tier) end)
-        log("XMAS", "tier=" .. tier .. " → " .. (ok and "ok" or tostring(err)))
-        task.wait(0.1)
+    local edge = {
+        { name = "0", fn = function() obj:FireServer(0) end },
+        { name = "-1", fn = function() obj:FireServer(-1) end },
+        { name = "math.huge", fn = function() obj:FireServer(math.huge) end },
+        { name = "-math.huge", fn = function() obj:FireServer(-math.huge) end },
+        { name = "NaN", fn = function() obj:FireServer(0/0) end },
+        { name = "1/0", fn = function() obj:FireServer(1/0) end },
+        { name = "nil", fn = function() obj:FireServer(nil) end },
+        { name = "'100'", fn = function() obj:FireServer("100") end },
+        { name = "'all'", fn = function() obj:FireServer("all") end },
+        { name = "'*'", fn = function() obj:FireServer("*") end },
+    }
+    log("XMAS", "=== Edge Tier ===")
+    for _, f in ipairs(edge) do
+        local ok, err = pcall(f.fn)
+        log("XMAS", f.name .. " → " .. (ok and "ok" or tostring(err)))
+        task.wait(0.15)
     end
 end)
 
--- ChristmasPass.ClaimAll
-connect(xmasAllBtn.Activated, function()
+connect(testRewardBtn.Activated, function()
+    local obj = ReplicatedStorage:FindFirstChild("TestReward", true)
+    if not obj or not obj:IsA("RemoteEvent") then
+        log("XMAS", "TestReward не найден")
+        return
+    end
+    log("XMAS", "=== ChristmasTreeQuests.TestReward ===")
+    local formats = {
+        { name = "()", fn = function() obj:FireServer() end },
+        { name = "({})", fn = function() obj:FireServer({}) end },
+        { name = "(100)", fn = function() obj:FireServer(100) end },
+        { name = "('reward')", fn = function() obj:FireServer("reward") end },
+        { name = "({tier=100})", fn = function() obj:FireServer({tier = 100}) end },
+        { name = "({type='ult'})", fn = function() obj:FireServer({type = "ult"}) end },
+    }
+    for _, f in ipairs(formats) do
+        local ok, err = pcall(f.fn)
+        log("XMAS", f.name .. " → " .. (ok and "ok" or tostring(err)))
+        task.wait(0.15)
+    end
+end)
+
+connect(claimAllBtn.Activated, function()
     local obj = ReplicatedStorage:FindFirstChild("ClaimAll", true)
     if not obj or not obj:IsA("RemoteEvent") then
         log("XMAS", "ClaimAll не найден")
@@ -419,33 +421,36 @@ connect(xmasAllBtn.Activated, function()
     log("XMAS", "ClaimAll FireServer()")
     local ok, err = pcall(function() obj:FireServer() end)
     log("XMAS", "ClaimAll → " .. (ok and "ok" or tostring(err)))
+
+    task.wait(0.3)
+    local ok2, err2 = pcall(function() obj:FireServer({}) end)
+    log("XMAS", "ClaimAll {} → " .. (ok2 and "ok" or tostring(err2)))
 end)
 
--- ChristmasPass.ClaimQuest
-connect(xmasQuestBtn.Activated, function()
-    local obj = ReplicatedStorage:FindFirstChild("ClaimQuest", true)
-    if not obj or not obj:IsA("RemoteEvent") then
-        log("XMAS", "ClaimQuest не найден")
-        return
-    end
-    log("XMAS", "ClaimQuest FireServer с questId...")
-    for i = 1, 10 do
-        local ok, err = pcall(function() obj:FireServer(i) end)
-        log("XMAS", "quest=" .. i .. " → " .. (ok and "ok" or tostring(err)))
-        task.wait(0.1)
-    end
-end)
-
--- ChristmasPass.Update
-connect(xmasUpdateBtn.Activated, function()
+connect(update100Btn.Activated, function()
     local obj = ReplicatedStorage:FindFirstChild("Update", true)
     if not obj or not obj:IsA("RemoteEvent") then
         log("XMAS", "Update не найден")
         return
     end
-    log("XMAS", "Update FireServer()")
-    local ok, err = pcall(function() obj:FireServer() end)
-    log("XMAS", "Update → " .. (ok and "ok" or tostring(err)))
+    local formats = {
+        { name = "{}", fn = function() obj:FireServer({}) end },
+        { name = "{level=100}", fn = function() obj:FireServer({level = 100}) end },
+        { name = "{tier=100}", fn = function() obj:FireServer({tier = 100}) end },
+        { name = "{progress=100}", fn = function() obj:FireServer({progress = 100}) end },
+        { name = "100", fn = function() obj:FireServer(100) end },
+    }
+    log("XMAS", "=== Update 100 ===")
+    for _, f in ipairs(formats) do
+        local ok, err = pcall(f.fn)
+        log("XMAS", f.name .. " → " .. (ok and "ok" or tostring(err)))
+        task.wait(0.15)
+    end
+end)
+
+connect(captureBtn.Activated, function()
+    log("CAPTURE", "Режим захвата. Нажми в игре кнопку покупки тира / анлока.")
+    log("CAPTURE", "Все FireServer/InvokeServer будут логироваться ниже.")
 end)
 
 connect(replayBtn.Activated, function()
@@ -456,19 +461,12 @@ connect(replayBtn.Activated, function()
     log("REPLAY", ok and "Отправлено" or ("Ошибка: " .. tostring(err)))
 end)
 
-connect(dumpBtn.Activated, function()
-    if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
-    log("DUMP", lastCall.method .. " " .. lastCall.self:GetFullName())
-    local okD, dumped = pcall(dumpArgs, lastCall.args)
-    log("DUMP", okD and dumped or "?")
-end)
-
 connect(clearBtn.Activated, function()
     table.clear(logs)
     table.clear(capturedPackets)
     lastCall = nil
     refreshLog()
-    log("INFO", "Лог и пакеты очищены")
+    log("INFO", "Лог очищен")
 end)
 
 connect(copyBtn.Activated, function()
@@ -492,6 +490,6 @@ screenGui.Destroying:Connect(function()
     table.clear(hookQueue); table.clear(capturedPackets)
 end)
 
-log("INIT", "vr0x Xmas build loaded")
+log("INIT", "vr0x Xmas Edge build loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
 setStatus("Готов к работе", GREEN)

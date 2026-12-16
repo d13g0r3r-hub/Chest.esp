@@ -1,5 +1,5 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x | Full Network Diagnostics
+-- vr0x | Full Network Diagnostics + Replay
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -21,9 +21,10 @@ local GREEN = Color3.fromRGB(110, 255, 175)
 local YELLOW = Color3.fromRGB(255, 195, 100)
 local RED = Color3.fromRGB(255, 100, 100)
 
-local PANEL_WIDTH = 320
-local PANEL_HEIGHT = 470
+local PANEL_WIDTH = 340
+local PANEL_HEIGHT = 540
 local MAX_LOGS = 200
+local MAX_PACKETS = 30
 
 local logs = {}
 local connections = {}
@@ -33,6 +34,7 @@ local lastCall = nil
 local refreshPending = false
 local hooked = false
 local hookQueue = {}
+local capturedPackets = {}
 
 local function connect(signal, callback)
     local connection = signal:Connect(callback)
@@ -71,7 +73,7 @@ end
 
 local function dumpArgs(args)
     local seen = {}
-    local budget = 60
+    local budget = 80
     local function serialize(value, depth)
         if depth > 3 or budget <= 0 then return "..." end
         budget -= 1
@@ -83,7 +85,7 @@ local function dumpArgs(args)
             local count = 0
             for key, item in next, value do
                 count += 1
-                if count > 12 or budget <= 0 then
+                if count > 15 or budget <= 0 then
                     table.insert(parts, "...")
                     break
                 end
@@ -95,7 +97,7 @@ local function dumpArgs(args)
             local ok, name = pcall(function() return value:GetFullName() end)
             return ok and name or "<Instance>"
         elseif valueType == "string" then
-            if #value > 60 then return string.format("%q...", string.sub(value, 1, 60)) end
+            if #value > 80 then return string.format("%q...", string.sub(value, 1, 80)) end
             return string.format("%q", value)
         elseif valueType == "number" or valueType == "boolean" or valueType == "nil" then
             return tostring(value)
@@ -178,7 +180,7 @@ addStroke(glow, NEON, 2, 0.85)
 
 local title = create("TextLabel", panel, {
     Name = "Title",
-    Size = UDim2.fromOffset(320, 50),
+    Size = UDim2.fromOffset(340, 50),
     Position = UDim2.fromOffset(0, 0),
     BackgroundTransparency = 1,
     Text = "by vr0x",
@@ -214,7 +216,7 @@ end)
 
 local divider = create("Frame", panel, {
     Name = "Divider",
-    Size = UDim2.fromOffset(280, 1),
+    Size = UDim2.fromOffset(300, 1),
     Position = UDim2.fromOffset(20, 50),
     BackgroundColor3 = NEON,
     BackgroundTransparency = 0.5,
@@ -272,18 +274,21 @@ local function createButton(name, text, x, y, width, height, color, radius, text
     return button
 end
 
-local gemsButton = createButton("GemsButton", "Гемы", 20, 62, 135, 48, Color3.fromRGB(30, 180, 95), 12, 17)
-local unitsButton = createButton("UnitsButton", "Юниты", 165, 62, 135, 48, Color3.fromRGB(45, 115, 235), 12, 17)
-local scanButton = createButton("ScanButton", "Сканировать", 20, 120, 280, 36, Color3.fromRGB(80, 80, 140), 10, 14)
-local testButton = createButton("TestButton", "Тест Data", 20, 162, 280, 34, Color3.fromRGB(60, 100, 160), 10, 14)
-local copyButton = createButton("CopyButton", "Копировать лог", 20, 202, 135, 34, Color3.fromRGB(40, 140, 120), 8, 13)
-local clearButton = createButton("ClearButton", "Очистить лог", 165, 202, 135, 34, Color3.fromRGB(120, 60, 60), 8, 13)
-local dumpButton = createButton("DumpButton", "Дамп", 20, 242, 280, 30, Color3.fromRGB(60, 100, 160), 8, 13)
+local gemsButton = createButton("GemsButton", "Гемы", 20, 62, 145, 46, Color3.fromRGB(30, 180, 95), 12, 16)
+local unitsButton = createButton("UnitsButton", "Юниты", 175, 62, 145, 46, Color3.fromRGB(45, 115, 235), 12, 16)
+local scanButton = createButton("ScanButton", "Сканировать", 20, 116, 145, 34, Color3.fromRGB(80, 80, 140), 10, 13)
+local testButton = createButton("TestButton", "Тест Data", 175, 116, 145, 34, Color3.fromRGB(60, 100, 160), 10, 13)
+local replayBtn = createButton("ReplayBtn", "Повторить", 20, 156, 145, 34, Color3.fromRGB(40, 140, 120), 8, 13)
+local replay3Btn = createButton("Replay3Btn", "Повторить 3x", 175, 156, 145, 34, Color3.fromRGB(40, 140, 120), 8, 13)
+local listBtn = createButton("ListBtn", "Список пакетов", 20, 196, 145, 34, Color3.fromRGB(60, 100, 160), 8, 13)
+local dumpButton = createButton("DumpButton", "Дамп", 175, 196, 145, 34, Color3.fromRGB(60, 100, 160), 8, 13)
+local copyButton = createButton("CopyButton", "Копировать лог", 20, 236, 145, 34, Color3.fromRGB(40, 140, 120), 8, 13)
+local clearButton = createButton("ClearButton", "Очистить", 175, 236, 145, 34, Color3.fromRGB(120, 60, 60), 8, 13)
 
 local statusLabel = create("TextLabel", panel, {
     Name = "Status",
-    Size = UDim2.fromOffset(280, 16),
-    Position = UDim2.fromOffset(20, 274),
+    Size = UDim2.fromOffset(300, 16),
+    Position = UDim2.fromOffset(20, 272),
     BackgroundTransparency = 1,
     Font = Enum.Font.GothamMedium,
     TextSize = 10,
@@ -301,11 +306,11 @@ end
 
 local logFrame = create("ScrollingFrame", panel, {
     Name = "LogPanel",
-    Size = UDim2.fromOffset(300, 170),
+    Size = UDim2.fromOffset(320, 230),
     Position = UDim2.fromOffset(10, 292),
     BackgroundColor3 = Color3.fromRGB(10, 15, 35),
     BorderSizePixel = 0,
-    CanvasSize = UDim2.fromOffset(0, 170),
+    CanvasSize = UDim2.fromOffset(0, 230),
     AutomaticCanvasSize = Enum.AutomaticSize.None,
     ScrollingDirection = Enum.ScrollingDirection.Y,
     ScrollBarThickness = 4,
@@ -321,7 +326,7 @@ addStroke(logFrame, Color3.fromRGB(60, 90, 160), 1, 0.5)
 
 local logLabel = create("TextLabel", logFrame, {
     Name = "LogText",
-    Size = UDim2.fromOffset(276, 154),
+    Size = UDim2.fromOffset(296, 214),
     Position = UDim2.fromOffset(10, 8),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
@@ -347,12 +352,12 @@ local function refreshLog()
     local text = table.concat(logs, "\n")
     logLabel.Text = text
     local ok, bounds = pcall(function()
-        return TextService:GetTextSize(text, 11, Enum.Font.Code, Vector2.new(276, 1000000))
+        return TextService:GetTextSize(text, 11, Enum.Font.Code, Vector2.new(296, 1000000))
     end)
-    local textHeight = 154
-    if ok and bounds then textHeight = math.max(154, bounds.Y + 8) end
-    logLabel.Size = UDim2.fromOffset(276, textHeight)
-    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(170, textHeight + 16))
+    local textHeight = 214
+    if ok and bounds then textHeight = math.max(214, bounds.Y + 8) end
+    logLabel.Size = UDim2.fromOffset(296, textHeight)
+    logFrame.CanvasSize = UDim2.fromOffset(0, math.max(230, textHeight + 16))
     task.defer(scrollToBottom)
 end
 
@@ -544,7 +549,7 @@ connect(UserInputService.InputBegan, function(input)
 end)
 
 -- ============================================================
--- Сетевая часть (поиск, вызов, пассивный хук)
+-- Сетевая часть
 -- ============================================================
 
 local function findAnyEvent(substrList)
@@ -598,7 +603,7 @@ local function getLastUnit()
     return nil
 end
 
--- Пассивный хук: только складывает в буфер, ничего не блокирует
+-- Пассивный хук
 local function installHook()
     if hooked then return end
     if not hookmetamethod or not getgenv or not newcclosure then
@@ -624,7 +629,6 @@ end
 
 installHook()
 
--- Разбор очереди хука вне основного потока
 task.spawn(function()
     while not destroyed do
         if #hookQueue > 0 then
@@ -633,6 +637,8 @@ task.spawn(function()
             local s = okD and dumped or "?"
             log(item.method, item.self:GetFullName() .. "(" .. s .. ")")
             lastCall = item
+            table.insert(capturedPackets, item)
+            while #capturedPackets > MAX_PACKETS do table.remove(capturedPackets, 1) end
         end
         task.wait(0.05)
     end
@@ -675,13 +681,39 @@ connect(testButton.Activated, function()
             log("TEST", "FireServer({}) на " .. obj:GetFullName())
             local ok, err = pcall(function() obj:FireServer({}) end)
             if not ok then log("FAIL", tostring(err)) end
-        elseif obj and obj:IsA("RemoteFunction") then
-            log("TEST", "InvokeServer({}) на " .. obj:GetFullName())
-            local ok, res = pcall(function() return obj:InvokeServer({}) end)
-            if ok then log("RESULT", tostring(res)) else log("FAIL", tostring(res)) end
         else
             log("WARN", name .. " не найден")
         end
+    end
+end)
+
+connect(replayBtn.Activated, function()
+    if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
+    local target = lastCall.self
+    local args = lastCall.args
+    log("REPLAY", "Повтор " .. target:GetFullName())
+    local ok, err = pcall(function() target:FireServer(table.unpack(args, 1, args.n)) end)
+    log("REPLAY", ok and "Отправлено" or ("Ошибка: " .. tostring(err)))
+end)
+
+connect(replay3Btn.Activated, function()
+    if not lastCall then log("INFO", "Нет перехваченных вызовов"); return end
+    local target = lastCall.self
+    local args = lastCall.args
+    log("REPLAY3", "Повтор x3 " .. target:GetFullName())
+    for i = 1, 3 do
+        local ok, err = pcall(function() target:FireServer(table.unpack(args, 1, args.n)) end)
+        log("REPLAY3", "Попытка " .. i .. ": " .. (ok and "ok" or tostring(err)))
+        task.wait(0.25)
+    end
+end)
+
+connect(listBtn.Activated, function()
+    log("LIST", "Пакетов в буфере: " .. #capturedPackets)
+    for i = math.max(1, #capturedPackets - 9), #capturedPackets do
+        local p = capturedPackets[i]
+        local okD, dumped = pcall(dumpArgs, p.args)
+        log("PKT#" .. i, p.self:GetFullName() .. " " .. (okD and dumped or "?"))
     end
 end)
 
@@ -694,16 +726,15 @@ end)
 
 connect(clearButton.Activated, function()
     table.clear(logs)
+    table.clear(capturedPackets)
+    lastCall = nil
     refreshLog()
-    log("INFO", "Лог очищен")
+    log("INFO", "Лог и пакеты очищены")
 end)
 
 connect(copyButton.Activated, function()
     local text = table.concat(logs, "\n")
-    if text == "" then
-        setStatus("Лог пуст", YELLOW)
-        return
-    end
+    if text == "" then setStatus("Лог пуст", YELLOW); return end
     local copied = false
     if setclipboard then copied = pcall(function() setclipboard(text) end) end
     if not copied and toclipboard then copied = pcall(function() toclipboard(text) end) end
@@ -721,27 +752,13 @@ connect(gemsButton.Activated, function()
     local targets = findAnyEvent({"currency", "topup", "data", "gem"})
     if #targets == 0 then log("FIND", "не найдено"); return end
     log("FIND", "Цель: " .. targets[1]:GetFullName())
-    for i = 1, 3 do
-        local ok = callRemote(targets[1], 1000)
-        log("TRY", "попытка " .. i .. "/3: " .. (ok and "ok" or "fail"))
-        if ok then break end
-        task.wait(0.3)
-    end
 end)
 
 connect(unitsButton.Activated, function()
     log("INFO", "Кнопка «Юниты»")
     local targets = findAnyEvent({"reward", "claim", "level", "unit"})
     if #targets == 0 then log("FIND", "не найдено"); return end
-    local unitName = getLastUnit()
-    if not unitName then log("FIND", "Юнит не найден"); return end
-    log("FIND", "Цель: " .. targets[1]:GetFullName() .. ", юнит: " .. unitName)
-    for i = 1, 3 do
-        local ok = callRemote(targets[1], unitName)
-        log("TRY", "попытка " .. i .. "/3: " .. (ok and "ok" or "fail"))
-        if ok then break end
-        task.wait(0.3)
-    end
+    log("FIND", "Цель: " .. targets[1]:GetFullName())
 end)
 
 screenGui.Destroying:Connect(function()
@@ -754,8 +771,9 @@ screenGui.Destroying:Connect(function()
     table.clear(connections)
     table.clear(logs)
     table.clear(hookQueue)
+    table.clear(capturedPackets)
 end)
 
-log("INIT", "vr0x Full Network Diagnostics loaded")
+log("INIT", "vr0x Replay Diagnostics loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
 setStatus("Готов к работе", GREEN)

@@ -1,18 +1,18 @@
 -- LocalScript → StarterPlayer → StarterPlayerScripts
--- vr0x diagnostic panel v5
+-- vr0x full diagnostic + network panel v6
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TextService = game:GetService("TextService")
+local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
-local oldGui = playerGui:FindFirstChild("Vr0xPanel")
-if oldGui then oldGui:Destroy() end
+local old = playerGui:FindFirstChild("Vr0xPanel")
+if old then old:Destroy() end
 
 local WHITE = Color3.fromRGB(255, 255, 255)
 local NEON = Color3.fromRGB(90, 140, 255)
@@ -73,17 +73,19 @@ local function dumpArgs(args)
 end
 
 -- ============================================================
--- UI
+-- ScreenGui
 -- ============================================================
 
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "Vr0xPanel"
-screenGui.ResetOnSpawn = false
-screenGui.IgnoreGuiInset = true
-screenGui.DisplayOrder = 100
-screenGui.Parent = playerGui
+local gui = Instance.new("ScreenGui")
+gui.Name = "Vr0xPanel"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 100
+gui.Enabled = true
+gui.Parent = playerGui
 
 local panel = Instance.new("Frame")
+panel.Name = "Panel"
 panel.Size = UDim2.fromOffset(360, 560)
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
 panel.Position = UDim2.fromScale(0.5, 0.5)
@@ -91,11 +93,23 @@ panel.BackgroundColor3 = DARK
 panel.BorderSizePixel = 0
 panel.Active = true
 panel.ZIndex = 2
-panel.Parent = screenGui
+panel.Parent = gui
 addCorner(panel, 16)
 local panelStroke = addStroke(panel, NEON, 1.5, 0.4)
 
+local shadow = Instance.new("Frame")
+shadow.Size = UDim2.new(1, 14, 1, 14)
+shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+shadow.Position = UDim2.new(0.5, 0, 0.5, 6)
+shadow.BackgroundColor3 = Color3.fromRGB(0, 5, 20)
+shadow.BackgroundTransparency = 0.6
+shadow.BorderSizePixel = 0
+shadow.ZIndex = 1
+shadow.Parent = panel
+addCorner(shadow, 22)
+
 local title = Instance.new("TextLabel")
+title.Name = "Title"
 title.Size = UDim2.fromOffset(360, 50)
 title.BackgroundTransparency = 1
 title.Text = "by vr0x"
@@ -105,6 +119,7 @@ title.TextColor3 = WHITE
 title.TextStrokeColor3 = NEON
 title.TextStrokeTransparency = 0.7
 title.Active = true
+title.ZIndex = 4
 title.Parent = panel
 
 connect(RunService.RenderStepped, function()
@@ -114,7 +129,12 @@ connect(RunService.RenderStepped, function()
     panelStroke.Transparency = 0.4 + math.sin(t * 2) * 0.08
 end)
 
+-- ============================================================
+-- Лог
+-- ============================================================
+
 local logFrame = Instance.new("ScrollingFrame")
+logFrame.Name = "LogFrame"
 logFrame.Size = UDim2.fromOffset(340, 350)
 logFrame.Position = UDim2.fromOffset(10, 55)
 logFrame.BackgroundColor3 = Color3.fromRGB(10, 15, 35)
@@ -123,11 +143,13 @@ logFrame.CanvasSize = UDim2.fromOffset(0, 0)
 logFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
 logFrame.ScrollBarThickness = 4
 logFrame.ScrollBarImageColor3 = NEON
+logFrame.ZIndex = 3
 logFrame.Parent = panel
 addCorner(logFrame, 10)
 addStroke(logFrame, Color3.fromRGB(60, 90, 160), 1, 0.5)
 
 local logLabel = Instance.new("TextLabel")
+logLabel.Name = "LogText"
 logLabel.Size = UDim2.fromOffset(320, 330)
 logLabel.Position = UDim2.fromOffset(10, 8)
 logLabel.BackgroundTransparency = 1
@@ -138,14 +160,16 @@ logLabel.TextXAlignment = Enum.TextXAlignment.Left
 logLabel.TextYAlignment = Enum.TextYAlignment.Top
 logLabel.TextWrapped = true
 logLabel.Text = ""
+logLabel.ZIndex = 4
 logLabel.Parent = logFrame
 
 local function refreshLog()
     if destroyed then return end
     local text = table.concat(logs, "\n")
     logLabel.Text = text
-    local bounds = TextService:GetTextSize(text, 11, Enum.Font.Code, Vector2.new(320, 100000))
-    local h = math.max(330, bounds.Y + 8)
+    local lines = 0
+    for _ in string.gmatch(text, "\n") do lines += 1 end
+    local h = math.max(330, (lines + 1) * 16 + 8)
     logLabel.Size = UDim2.fromOffset(320, h)
     logFrame.CanvasSize = UDim2.fromOffset(0, math.max(350, h + 16))
     task.defer(function()
@@ -165,6 +189,10 @@ local function log(level, message)
     print(line)
 end
 
+-- ============================================================
+-- Кнопки (два ряда)
+-- ============================================================
+
 local function makeButton(name, text, x, y, w, h, color)
     local b = Instance.new("TextButton")
     b.Name = name
@@ -176,102 +204,120 @@ local function makeButton(name, text, x, y, w, h, color)
     b.Font = Enum.Font.GothamBold
     b.TextSize = 13
     b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.ZIndex = 5
     b.Parent = panel
     addCorner(b, 8)
     return b
 end
 
--- Кнопки: 3 в ряд, 2 ряда
-local clearBtn = makeButton("ClearBtn", "Очистить", 10, 415, 108, 36, Color3.fromRGB(120, 60, 60))
-local copyBtn  = makeButton("CopyBtn",  "Копировать", 126, 415, 108, 36, Color3.fromRGB(40, 140, 120))
-local probeBtn = makeButton("ProbeBtn", "Все события", 242, 415, 108, 36, Color3.fromRGB(60, 100, 160))
+local gemsBtn  = makeButton("GemsBtn", "Гемы", 10, 415, 108, 34, Color3.fromRGB(30, 180, 95))
+local unitsBtn = makeButton("UnitsBtn", "Юниты", 126, 415, 108, 34, Color3.fromRGB(45, 115, 235))
+local scanBtn  = makeButton("ScanBtn", "Скан", 242, 415, 108, 34, Color3.fromRGB(80, 80, 140))
 
-local testBtn  = makeButton("TestBtn",  "Тест Data", 10, 460, 160, 36, Color3.fromRGB(60, 100, 160))
-local dumpBtn  = makeButton("DumpBtn",  "Дамп", 180, 460, 170, 36, Color3.fromRGB(60, 100, 160))
+local copyBtn  = makeButton("CopyBtn", "Копировать", 10, 458, 108, 34, Color3.fromRGB(40, 140, 120))
+local testBtn  = makeButton("TestBtn", "Тест Data", 126, 458, 108, 34, Color3.fromRGB(60, 100, 160))
+local clearBtn = makeButton("ClearBtn", "Очистить", 242, 458, 108, 34, Color3.fromRGB(120, 60, 60))
 
-clearBtn.Activated:Connect(function()
-    table.clear(logs)
-    refreshLog()
-    log("INFO", "Лог очищен")
+local dumpBtn  = makeButton("DumpBtn", "Дамп последнего", 10, 501, 340, 34, Color3.fromRGB(60, 100, 160))
+
+-- ============================================================
+-- Перетаскивание
+-- ============================================================
+
+local dragging = false
+local dragInput = nil
+local dragStart = nil
+local startPos = nil
+
+title.InputBegan:Connect(function(input)
+    local t = input.UserInputType
+    if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+    if dragging then return end
+    dragging = true
+    dragInput = input
+    dragStart = input.Position
+    startPos = panel.Position
 end)
 
-local function tryClipboard(text)
-    local ok = false
-    if setclipboard then ok = pcall(function() setclipboard(text) end) end
-    if not ok and toclipboard then ok = pcall(function() toclipboard(text) end) end
-    return ok
-end
+connect(UserInputService.InputChanged, function(input)
+    if not dragging or not dragInput then return end
+    local mouseDrag = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+        and input.UserInputType == Enum.UserInputType.MouseMovement
+    local touchDrag = dragInput.UserInputType == Enum.UserInputType.Touch and input == dragInput
+    if not mouseDrag and not touchDrag then return end
+    local delta = input.Position - dragStart
+    panel.Position = UDim2.new(
+        startPos.X.Scale,
+        startPos.X.Offset + delta.X,
+        startPos.Y.Scale,
+        startPos.Y.Offset + delta.Y
+    )
+end)
 
-local function openCopyBox(text)
-    local g = Instance.new("ScreenGui")
-    g.Name = "CopyBoxGui"
-    g.ResetOnSpawn = false
-    g.DisplayOrder = 300
-    g.Parent = playerGui
-
-    local bg = Instance.new("Frame")
-    bg.Size = UDim2.fromScale(0.9, 0.85)
-    bg.Position = UDim2.fromScale(0.05, 0.075)
-    bg.BackgroundColor3 = DARK
-    bg.Parent = g
-    addCorner(bg, 14)
-
-    local box = Instance.new("TextBox")
-    box.Size = UDim2.new(1, -20, 1, -70)
-    box.Position = UDim2.fromOffset(10, 10)
-    box.BackgroundColor3 = Color3.fromRGB(10, 15, 35)
-    box.TextColor3 = Color3.fromRGB(220, 235, 255)
-    box.Font = Enum.Font.Code
-    box.TextSize = 13
-    box.TextWrapped = true
-    box.TextEditable = true
-    box.ClearTextOnFocus = false
-    box.TextXAlignment = Enum.TextXAlignment.Left
-    box.TextYAlignment = Enum.TextYAlignment.Top
-    box.Text = text
-    box.Parent = bg
-    addCorner(box, 8)
-
-    local close = Instance.new("TextButton")
-    close.Size = UDim2.new(0.5, -15, 0, 40)
-    close.Position = UDim2.new(0, 10, 1, -50)
-    close.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
-    close.Text = "Закрыть"
-    close.TextColor3 = WHITE
-    close.Font = Enum.Font.GothamBold
-    close.Parent = bg
-    addCorner(close, 8)
-    close.Activated:Connect(function() g:Destroy() end)
-
-    local sel = Instance.new("TextButton")
-    sel.Size = UDim2.new(0.5, -15, 0, 40)
-    sel.Position = UDim2.new(0.5, 5, 1, -50)
-    sel.BackgroundColor3 = Color3.fromRGB(60, 100, 160)
-    sel.Text = "Выделить всё"
-    sel.TextColor3 = WHITE
-    sel.Font = Enum.Font.GothamBold
-    sel.Parent = bg
-    addCorner(sel, 8)
-    sel.Activated:Connect(function()
-        box:CaptureFocus()
-        box.CursorPosition = 1
-        box.SelectionStart = 1
-        box.SelectionEnd = #box.Text + 1
-    end)
-end
-
-copyBtn.Activated:Connect(function()
-    local text = table.concat(logs, "\n")
-    if text == "" then
-        log("INFO", "Лог пуст")
-        return
-    end
-    if tryClipboard(text) then
-        log("INFO", "Лог скопирован")
-    else
-        openCopyBox(text)
+connect(UserInputService.InputEnded, function(input)
+    if input == dragInput then
+        dragging = false
+        dragInput = nil
+        dragStart = nil
+        startPos = nil
     end
 end)
+
+-- ============================================================
+-- Поиск событий и сетевой вызов
+-- ============================================================
+
+local function findAnyEvent(substrList)
+    local lower = {}
+    for i, s in ipairs(substrList) do lower[i] = string.lower(s) end
+    local seen = {}
+    local matches = {}
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+        if obj:IsA("RemoteEvent") and not seen[obj] then
+            local n = string.lower(obj.Name)
+            for _, sub in ipairs(lower) do
+                if string.find(n, sub, 1, true) then
+                    seen[obj] = true
+                    table.insert(matches, obj)
+                    break
+                end
+            end
+        end
+    end
+    return matches
+end
+
+local function callRemote(target, payload)
+    if not target or not target:IsA("RemoteEvent") then return false, "not RemoteEvent" end
+    log("CALL", target:GetFullName() .. " <- " .. tostring(payload))
+    local ok, err = pcall(function() target:FireServer(payload) end)
+    if not ok then
+        log("FAIL", tostring(err))
+        return false, tostring(err)
+    end
+    return true, nil
+end
+
+local function getLastUnit()
+    for _, name in ipairs({"Inventory", "Units"}) do
+        local folder = player:FindFirstChild(name)
+        if folder then
+            local unitName
+            for _, object in ipairs(folder:GetDescendants()) do
+                if object:IsA("StringValue") then
+                    unitName = object.Value ~= "" and object.Value or object.Name
+                elseif object:IsA("NumberValue") then
+                    unitName = tostring(object.Value)
+                elseif object:GetAttribute("UnitId") then
+                    unitName = tostring(object:GetAttribute("UnitId"))
+                end
+            end
+            if unitName then return unitName end
+        end
+    end
+    return nil
+end
 
 -- ============================================================
 -- Hook
@@ -283,64 +329,78 @@ local function installHook()
         log("INFO", "hookmetamethod недоступен")
         return
     end
-    local ok, err = pcall(function()
-        local old
-        old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            local method = getnamecallmethod()
-            if method == "FireServer" or method == "InvokeServer" then
+    local ok = pcall(function()
+        local oldFn
+        oldFn = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            local m = getnamecallmethod()
+            if m == "FireServer" or m == "InvokeServer" then
                 local args = {...}
-                local argsStr = dumpArgs(args)
-                log(method == "FireServer" and "FIRE" or "INVOKE",
-                    self:GetFullName() .. "(" .. argsStr .. ")")
-                lastCall = { self = self, args = args, method = method }
-                if method == "InvokeServer" then
-                    local res = old(self, ...)
+                log(m == "FireServer" and "FIRE" or "INVOKE",
+                    self:GetFullName() .. "(" .. dumpArgs(args) .. ")")
+                lastCall = { self = self, args = args, method = m }
+                if m == "InvokeServer" then
+                    local res = oldFn(self, ...)
                     log("RESULT", tostring(res))
                     return res
                 end
             end
-            return old(self, ...)
+            return oldFn(self, ...)
         end))
         hooked = true
     end)
     if not ok then
-        log("INFO", "Hook не установлен: " .. tostring(err))
+        log("INFO", "Hook не установлен")
     end
 end
 
 installHook()
 
--- Перехват OnClientEvent через getconnections
-local function installConnectionHook()
-    if not getconnections then return end
+-- ============================================================
+-- Кнопки
+-- ============================================================
+
+scanBtn.Activated:Connect(function()
+    log("SCAN", "Поиск всех RemoteEvent...")
+    local count = 0
     for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
         if obj:IsA("RemoteEvent") then
-            pcall(function()
-                for _, conn in ipairs(getconnections(obj.OnClientEvent)) do
-                    if conn.Function then
-                        local oldFn = conn.Function
-                        conn:Disable()
-                        local newConn = obj.OnClientEvent:Connect(function(...)
-                            local args = {...}
-                            log("RECV", obj:GetFullName() .. "(" .. dumpArgs(args) .. ")")
-                            pcall(oldFn, ...)
-                        end)
-                        table.insert(connections, newConn)
-                    end
-                end
-            end)
+            count += 1
+            log("EVENT", obj:GetFullName())
         end
     end
-end
+    log("SCAN", "Всего: " .. count)
+end)
 
-installConnectionHook()
+gemsBtn.Activated:Connect(function()
+    log("INFO", "Кнопка «Гемы»")
+    local targets = findAnyEvent({"currency", "topup", "data"})
+    if #targets == 0 then log("FIND", "не найдено"); return end
+    log("FIND", "Цель: " .. targets[1]:GetFullName())
+    for i = 1, 3 do
+        local ok = callRemote(targets[1], 1000)
+        log("TRY", "попытка " .. i .. "/3: " .. (ok and "ok" or "fail"))
+        if ok then break end
+        task.wait(0.3)
+    end
+end)
 
--- ============================================================
--- Авто-диагностика при запуске
--- ============================================================
+unitsBtn.Activated:Connect(function()
+    log("INFO", "Кнопка «Юниты»")
+    local targets = findAnyEvent({"reward", "claim", "level"})
+    if #targets == 0 then log("FIND", "не найдено"); return end
+    local unitName = getLastUnit()
+    if not unitName then log("FIND", "Юнит не найден"); return end
+    log("FIND", "Цель: " .. targets[1]:GetFullName() .. ", юнит: " .. unitName)
+    for i = 1, 3 do
+        local ok = callRemote(targets[1], unitName)
+        log("TRY", "попытка " .. i .. "/3: " .. (ok and "ok" or "fail"))
+        if ok then break end
+        task.wait(0.3)
+    end
+end)
 
-local function runAutoDiag()
-    log("DIAG", "Авто-диагностика...")
+testBtn.Activated:Connect(function()
+    log("TEST", "Вызов DataRemote / MetadataRemote")
     for _, name in ipairs({"DataRemote", "MetadataRemote"}) do
         local obj = ReplicatedStorage:FindFirstChild(name, true)
         if obj and obj:IsA("RemoteEvent") then
@@ -355,55 +415,99 @@ local function runAutoDiag()
             log("WARN", name .. " не найден")
         end
     end
-    log("DIAG", "Готово")
-end
-
-task.delay(1, runAutoDiag)
-
--- ============================================================
--- Кнопки
--- ============================================================
-
-testBtn.Activated:Connect(runAutoDiag)
+end)
 
 dumpBtn.Activated:Connect(function()
-    if not lastCall then
-        log("INFO", "Нет перехваченных вызовов")
-        return
-    end
-    log("DUMP", "Последний вызов: " .. lastCall.method .. " " .. lastCall.self:GetFullName())
+    if not lastCall then log("INFO", "Нет перехваченных вызовов") return end
+    log("DUMP", lastCall.method .. " " .. lastCall.self:GetFullName())
     for i, v in ipairs(lastCall.args) do
         log("DUMP", i .. ": " .. safeEncode(v))
     end
 end)
 
-probeBtn.Activated:Connect(function()
-    log("INFO", "Проверка всех RemoteEvent")
-    local count = 0
-    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
-        if obj:IsA("RemoteEvent") then
-            count += 1
-            local ok, err = pcall(function() obj:FireServer() end)
-            log("PROBE", obj:GetFullName() .. " → " .. (ok and "ok" or tostring(err)))
-        elseif obj:IsA("RemoteFunction") then
-            count += 1
-            local ok, res = pcall(function() return obj:InvokeServer() end)
-            log("PROBE", obj:GetFullName() .. " → " .. (ok and tostring(res) or tostring(res)))
-        end
+clearBtn.Activated:Connect(function()
+    table.clear(logs)
+    refreshLog()
+    log("INFO", "Лог очищен")
+end)
+
+copyBtn.Activated:Connect(function()
+    local text = table.concat(logs, "\n")
+    if text == "" then log("INFO", "Лог пуст"); return end
+    local ok = false
+    if setclipboard then ok = pcall(function() setclipboard(text) end) end
+    if not ok and toclipboard then ok = pcall(function() toclipboard(text) end) end
+    if ok then
+        log("INFO", "Скопировано в буфер")
+    else
+        local copyGui = Instance.new("ScreenGui")
+        copyGui.Name = "CopyBoxGui"
+        copyGui.ResetOnSpawn = false
+        copyGui.DisplayOrder = 300
+        copyGui.Parent = playerGui
+
+        local bg = Instance.new("Frame")
+        bg.Size = UDim2.fromScale(0.9, 0.85)
+        bg.Position = UDim2.fromScale(0.05, 0.075)
+        bg.BackgroundColor3 = DARK
+        bg.Parent = copyGui
+        addCorner(bg, 14)
+
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(1, -20, 1, -70)
+        box.Position = UDim2.fromOffset(10, 10)
+        box.BackgroundColor3 = Color3.fromRGB(10, 15, 35)
+        box.TextColor3 = Color3.fromRGB(220, 235, 255)
+        box.Font = Enum.Font.Code
+        box.TextSize = 13
+        box.TextWrapped = true
+        box.TextEditable = true
+        box.ClearTextOnFocus = false
+        box.TextXAlignment = Enum.TextXAlignment.Left
+        box.TextYAlignment = Enum.TextYAlignment.Top
+        box.Text = text
+        box.Parent = bg
+        addCorner(box, 8)
+
+        local close = Instance.new("TextButton")
+        close.Size = UDim2.new(0.5, -15, 0, 40)
+        close.Position = UDim2.new(0, 10, 1, -50)
+        close.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+        close.Text = "Закрыть"
+        close.TextColor3 = WHITE
+        close.Font = Enum.Font.GothamBold
+        close.Parent = bg
+        addCorner(close, 8)
+        close.Activated:Connect(function() copyGui:Destroy() end)
+
+        local sel = Instance.new("TextButton")
+        sel.Size = UDim2.new(0.5, -15, 0, 40)
+        sel.Position = UDim2.new(0.5, 5, 1, -50)
+        sel.BackgroundColor3 = Color3.fromRGB(60, 100, 160)
+        sel.Text = "Выделить всё"
+        sel.TextColor3 = WHITE
+        sel.Font = Enum.Font.GothamBold
+        sel.Parent = bg
+        addCorner(sel, 8)
+        sel.Activated:Connect(function()
+            box:CaptureFocus()
+            box.CursorPosition = 1
+            box.SelectionStart = 1
+            box.SelectionEnd = #box.Text + 1
+        end)
     end
-    log("PROBE", "Всего проверено: " .. count)
 end)
 
 -- ============================================================
 -- Очистка
 -- ============================================================
 
-screenGui.Destroying:Connect(function()
+gui.Destroying:Connect(function()
     destroyed = true
     for _, c in ipairs(connections) do c:Disconnect() end
     table.clear(connections)
 end)
 
-log("INIT", "v5 diagnostic loaded")
+log("INIT", "v6 full panel loaded")
 log("INIT", "Hook: " .. (hooked and "ON" or "OFF"))
-log("INFO", "Продай юнита и смотри FIRE/INVOKE")
+log("INFO", "Кнопки: Гемы, Юниты, Скан, Копировать, Тест Data, Очистить, Дамп")
